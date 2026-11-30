@@ -58,7 +58,7 @@ Requiere [uv](https://docs.astral.sh/uv/) (`brew install uv` o `pip install uv`)
 `datos/datos_proyecto_INF3862/` (ver [`datos/README.md`](datos/README.md)). Desde la raíz del repositorio:
 
 ```bash
-uv sync
+uv sync --locked
 uv run jupyter nbconvert --to notebook --execute --inplace entregas/E2/src/pipeline_E2.ipynb
 ```
 
@@ -75,10 +75,10 @@ INF3862_MUESTRA=todos uv run jupyter nbconvert --to notebook --execute entregas/
 
 Todas las cifras de volumen y calidad de datos del informe salen de
 [`entregas/E1/anexos/inventario_datos.py`](entregas/E1/anexos/inventario_datos.py),
-que requiere `duckdb`:
+que requiere `duckdb` (incluido en el entorno de uv):
 
 ```bash
-python entregas/E1/anexos/inventario_datos.py datos/datos_proyecto_INF3862
+uv run python entregas/E1/anexos/inventario_datos.py datos/datos_proyecto_INF3862
 ```
 
 ## Compilar los informes
