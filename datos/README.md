@@ -21,7 +21,19 @@ datos/
 Fuente de Food.com: [Food.com – Recipes and Reviews](https://www.kaggle.com/datasets/irkaal/foodcom-recipes-and-reviews)
 (Kaggle, licencia CC0). Los datos del wearable son sintéticos y fueron creados por el equipo docente.
 
+Si los datos ya están en otra carpeta, basta un enlace simbólico
+(`ln -s /ruta/a/datos_proyecto_INF3862 datos/datos_proyecto_INF3862`) o la variable de entorno
+`INF3862_DATOS=/ruta/a/datos_proyecto_INF3862` al ejecutar el notebook.
+
 ## Muestra para la E2
 
-La selección de la muestra (subconjunto de usuarios o semanas de mediciones) se documentará
-aquí en la E2.
+El notebook [`entregas/E2/src/pipeline_E2.ipynb`](../entregas/E2/src/pipeline_E2.ipynb) selecciona la
+muestra por sí mismo; no hay que preparar archivos aparte.
+
+- **Criterio:** usuarios con `md5(AuthorId) mod 3 = 0`, con **todos** sus relojes y los **61 días**
+  completos. Resultan 98 usuarios y 103 relojes (de 300 y 315). Se muestrea por usuario y no por semanas
+  porque el objetivo necesita la serie diaria completa de cada usuario (ventanas de 7 días y día siguiente)
+  y así se conservan los cambios de reloj.
+- **Reproducible:** el criterio es determinista (no depende de semillas ni de la versión de DuckDB).
+- **Datos completos:** con `INF3862_MUESTRA=todos` se procesan los 300 usuarios.
+- **Salidas:** `datos/lakehouse/` (no versionado), con `bronze/`, `silver/` y `gold/` en Parquet.
