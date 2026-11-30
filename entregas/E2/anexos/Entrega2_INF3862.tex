@@ -192,7 +192,8 @@ Analista, modelo (E3), app (resumen).\\
 
 Hay tres DAG. El \textbf{horario} carga cada lote recibido a bronze apenas llega, para repartir la ingesta
 durante el día. El \textbf{diario} corre a las 08:15 UTC: es después del último corte (00:00 de Los Ángeles
-son las 08:00 UTC) y deja casi 4 horas antes de las 07:00 de Nueva York (12:00 UTC), la exigencia de la E1.
+son las 08:00 UTC) y deja 3 h 45 min antes de las 07:00 de Nueva York (12:00 UTC), la exigencia de la E1;
+si se agota la hora de espera por lotes (ver abajo), la ventana efectiva es de 2 h 45 min.
 Para la fecha local $d$ espera los lotes horarios recibidos hasta las 08:00 UTC de $d{+}1$ (los 24 del día UTC
 $d$ y los 8 primeros de $d{+}1$), que \codigo{control\_lotes} ya registra. La espera tiene un plazo de 1 h:
 si un lote no llega a las 09:15 UTC, el DAG sigue sin él, lo registra como faltante y esas lecturas entran
@@ -292,7 +293,8 @@ inflarían la energía preparada. Las filas rechazadas quedan en \codigo{silver/
 7,5 h y p99 58 h. Al corte de las 00:00 locales falta el 8\,\% de las lecturas de Pulso S y el
 40\,\% de las de FitBand 2; en conjunto, el 12,2\,\% de las lecturas llega después del corte local
 (distinto del 14,4\,\% que se recibe otro día UTC, porque el corte local cae entre 5 y 8 h después de la
-medianoche UTC). La versión al corte tiene un 13,2\,\% menos de pasos que la final. Eso es lo que el modelo no verá al predecir, y la razón de construir \codigo{fact\_actividad\_al\_corte}.
+medianoche UTC). En los 15.291 usuario-días con lecturas en ambas versiones, la versión al corte tiene un 13,2\,\% menos de
+pasos que la final; la cifra no incluye los 1.039 días sin ninguna lectura al corte (sección 3.2). Eso es lo que el modelo no verá al predecir, y la razón de construir \codigo{fact\_actividad\_al\_corte}.
 
 \sub{3.2 Capa gold y consultas de la E1}
 
@@ -428,10 +430,10 @@ Extrapolando de forma lineal:
 \toprule
 \textbf{Recurso} & \textbf{Hoy (300 usuarios)} & \textbf{Base (300 mil usuarios)} & \textbf{$\times 100$ (30 M usuarios)}\\
 \midrule
-Tiempo del batch diario & segundos & 10 min, o 41 min releyendo 4 días de bronze por los atrasos: cabe en la ventana de 3 h 45 min & 17 h por día (68 h con la relectura): \textbf{no cabe}\\
+Tiempo del batch diario & segundos & 10 min, o 41 min releyendo 4 días de bronze por los atrasos: cabe en la ventana efectiva de 2 h 45 min (3 h 45 min nominales menos 1 h de espera) & 17 h por día (68 h con la relectura): \textbf{no cabe}\\
 Reproceso de todo el historial (cambio de regla) & 32 s & 2,6 días por año de historia: \textbf{deja de ser práctico} & 260 días por año de historia\\
 Disco & 470 MB & 4,2 GB/día: el disco libre de un portátil (51 GB) se llena en 12 días; con almacenamiento de objetos, sin problema & 420 GB/día; 154 TB/año\\
-Memoria & 4,3 GB & DuckDB procesa fuera de memoria (\emph{spill} a disco): no es el primer límite, pero hace más lento el batch & la deduplicación de un día (30 mil M de filas, del orden de 1 TB en memoria) supera ampliamente los 16 GB del nodo considerado\\
+Memoria & 3,5 GB & DuckDB procesa fuera de memoria (\emph{spill} a disco): no es el primer límite, pero hace más lento el batch & la deduplicación de un día (30 mil M de filas, del orden de 1 TB en memoria) supera ampliamente los 16 GB del nodo considerado\\
 \bottomrule
 \end{tabularx}
 }
@@ -465,13 +467,13 @@ falta \emph{salting}.
 \textbf{Conclusión: no todavía.} Hoy el caso son 470~MB y el pipeline corre en segundos en un portátil;
 Spark solo agregaría un clúster que operar. Incluso con todos los usuarios de Food.com, el batch diario
 cabe en un nodo (DuckDB) leyendo desde almacenamiento de objetos. El procesamiento distribuido se justifica
-cuando el batch diario supere la ventana de 3 h 45 min, lo que ocurre entre el escenario base y el
+cuando el batch diario supere la ventana efectiva de 2 h 45 min, lo que ocurre entre el escenario base y el
 $\times 100$, o cuando los reprocesos históricos deban terminar en horas. Como el pipeline ya está escrito
 en SQL sobre Parquet particionado, migrarlo a Spark SQL no exige rediseñar las capas.
 
 \seccion{6. Registro de decisiones y próximos pasos}
 
-El registro completo está en \codigo{decisiones.md}, con 18 filas nuevas de la E2. Las decisiones que
+El registro completo está en \codigo{decisiones.md}, con 19 filas nuevas de la E2. Las decisiones que
 \emph{cambian} la E1 son: la zona horaria de cálculo (corrige las cifras de atraso), la cobertura en
 horas en vez de minutos y gold sin particionar. Las nuevas son: ELT; bronze con los campos crudos como texto;
 DuckDB como motor; muestra por usuario; reemplazo de particiones con recuperación ante caídas; recálculo de
