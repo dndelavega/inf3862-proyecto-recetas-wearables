@@ -1,0 +1,476 @@
+\documentclass[11pt]{article}
+
+% ============================================================
+% INF3862 - ENTREGA 2
+% Ingesta, transformación y procesamiento
+% Compilador: pdfLaTeX
+% ============================================================
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noshorthands]{babel}
+\usepackage{lmodern}
+\usepackage{geometry}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{float}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{listings}
+\usetikzlibrary{arrows.meta, positioning, calc}
+
+\geometry{left=1cm,right=1cm,top=1cm,bottom=1.6cm}
+
+\definecolor{azul}{HTML}{17365D}
+\definecolor{celeste}{HTML}{EAF1F8}
+\definecolor{verde}{HTML}{28765C}
+\definecolor{gris}{HTML}{555555}
+\definecolor{rojo}{HTML}{B22222}
+
+\hypersetup{colorlinks=true, linkcolor=black, urlcolor=black}
+
+\setlength{\parindent}{1.2em}
+\setlist[enumerate]{itemsep=1pt,topsep=2pt,leftmargin=*}
+\setlist[itemize]{itemsep=1pt,topsep=2pt,leftmargin=*}
+
+\newcommand{\seccion}[1]{\vspace{-1.2ex}\section*{#1}\vspace{-0.6ex}}
+\newcommand{\sub}[1]{\vspace{-0.8ex}\subsection*{#1}\vspace{-0.5ex}}
+\newcommand{\codigo}[1]{\texttt{\small #1}}
+\newcommand{\pcnt}{\mathord{\char`\%}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+
+\lstdefinestyle{sqlstyle}{
+    basicstyle=\ttfamily\footnotesize,
+    keywordstyle=\color{azul}\bfseries,
+    commentstyle=\color{gris}\itshape,
+    stringstyle=\color{verde},
+    breaklines=true, showstringspaces=false, frame=single,
+    rulecolor=\color{gray!35}, backgroundcolor=\color{gray!4},
+    columns=fullflexible, keepspaces=true,
+    morekeywords={OVER,PARTITION,ROWS,PRECEDING,COALESCE,WITH,COPY,FORMAT,PARTITION_BY,WINDOW,QUALIFY}
+}
+\lstset{style=sqlstyle}
+
+\begin{document}
+
+\noindent
+\begin{minipage}[c]{3.3cm}
+  \includegraphics[height=3.95cm]{logo_uc.png}
+\end{minipage}%
+\begin{minipage}[c]{\dimexpr\textwidth-3.6cm\relax}
+  Pontificia Universidad Católica de Chile\\
+  Escuela de Ingeniería\\
+  Magíster en Inteligencia Artificial\\
+  INF3862 - Plataformas Big Data para Data Science\\
+  Cuarto Bimestre 2026
+\end{minipage}
+
+\vspace{0.3cm}
+\begin{center}
+\textbf{Entrega 2: Ingesta, transformación y procesamiento}\\[2pt]
+Predicción del nivel de actividad física diaria\\[2pt]
+{\small Diego De la Vega \quad | \quad 30 de noviembre de 2026}\\[2pt]
+{\small Repositorio: \url{https://github.com/dndelavega/inf3862-proyecto-recetas-wearables}}
+\end{center}
+
+\seccion{1. Punto de partida y cambios respecto de la E1}
+
+El objetivo no cambia: \textbf{predecir los pasos que dará cada usuario el día siguiente} con la
+información recibida antes de las 00:00 locales, para decidir si se le envía un recordatorio matinal.
+Esta entrega lleva el diseño de la E1 a un pipeline que corre sobre los datos reales
+(\codigo{entregas/E2/src/pipeline\_E2.ipynb}). Al implementarlo cambiaron cuatro decisiones, todas
+registradas en \codigo{decisiones.md} (sección 6):
+
+\begin{itemize}
+  \item \textbf{Corrección de cifras de la E1.} La sesión de DuckDB de la E1 quedó en la zona horaria del
+  computador (America/Santiago) y la fecha epoch de FitBand 2 se leyó desplazada 3 h. Con la sesión en UTC
+  el atraso entre medición y recepción es: mediana 1,3 h, percentil 90 de 7,9 h, percentil 99 de 34 h,
+  máximo 108 h, y el 14\,\% se recibe otro día UTC (antes 1,2 / 6,5 / 32 / 105 h y 12\,\%). Los duplicados
+  no cambian. Esa cifra no es la que importa al modelo: lo que llega \emph{después del corte local} (00:00 del
+  día siguiente en la zona del usuario) es el 12\,\% (sección 3.1).
+  \item \textbf{Cobertura en horas, no en minutos.} Los minutos con lectura dependen del modelo (Pulso S mide
+  cada minuto; FitBand 2, cada cinco). Se usa el número de horas del día local con al menos una lectura.
+  \item \textbf{Gold sin particionar.} Las tablas de hechos tienen miles de filas; particionarlas crearía
+  cientos de archivos diminutos. La partición por fecha local se mantiene en silver, como propuso la E1.
+  \item \textbf{Crecimiento de todas las fuentes.} El comentario de la E1 fue que solo se estimó el
+  crecimiento de las mediciones. La tabla de la sección 5 lo estima para las seis fuentes.
+\end{itemize}
+
+\seccion{2. Diseño del pipeline}
+
+\sub{2.1 ¿ETL o ELT?}
+
+Se elige \textbf{ELT}: los lotes se cargan sin transformar al almacenamiento de objetos (bronze) y se
+transforman después, con SQL, en el mismo motor que los consulta (DuckDB sobre Parquet). Hay tres motivos.
+Primero, los datos llegan con problemas que obligan a \emph{reprocesar}: el 12\,\% de las lecturas llega
+después del corte local, los relojes reenvían lotes y hay dos formatos de reloj. Si se transformara antes de
+cargar, un error en una regla obligaría a pedir de nuevo los datos a la fuente. Segundo, el formato del
+dato se interpreta al leer (\emph{schema-on-read}), como se decidió en la E1. Tercero, guardar el crudo
+cuesta poco: un día de recepción de los 300 usuarios ocupa menos de 1~MB en bronze. La desventaja de ELT es que el crudo, que incluye
+frecuencia cardíaca, queda almacenado; por eso bronze tendrá acceso restringido (se detallará en la E3).
+
+\sub{2.2 Capas de datos}
+
+{\small
+\noindent\begin{tabularx}{\linewidth}{@{}L{1.25cm}XL{3.5cm}L{3.0cm}@{}}
+\toprule
+\textbf{Capa} & \textbf{Contenido} & \textbf{Formato y partición} & \textbf{Quién la consume}\\
+\midrule
+Bronze &
+Lotes de mediciones \emph{tal como llegan}: todos los campos de ambos relojes como texto, con sus
+nombres originales, más \codigo{\_lote} (archivo de origen). Instantáneas completas de relojes, sesiones
+y comidas. Del catálogo de recetas solo se copian las 11 columnas que usa el caso (de 28); el archivo
+original queda en la zona de aterrizaje. &
+Parquet + zstd; mediciones por \codigo{fecha\_recepcion}, el resto por \codigo{snapshot}. &
+Solo el pipeline (reprocesos, auditoría).\\
+Silver &
+Lecturas normalizadas, tipadas, validadas y deduplicadas, con usuario, modelo, zona horaria,
+\codigo{fecha\_local} y \codigo{hora\_local}; sesiones, comidas y recetas limpias; cuarentena de
+filas rechazadas con su motivo. &
+Parquet + zstd; mediciones por \codigo{fecha\_local}, ordenadas por usuario y hora. &
+Construcción de gold; análisis exploratorio.\\
+Gold &
+\codigo{dim\_fecha}, \codigo{dim\_usuario}, \codigo{dim\_receta}, \codigo{fact\_actividad\_diaria},
+\codigo{fact\_actividad\_al\_corte}, \codigo{fact\_comida}, dataset A3 y resumen para la app. &
+Un archivo Parquet por tabla. &
+Analista, modelo (E3), app (resumen).\\
+\bottomrule
+\end{tabularx}
+}
+
+\sub{2.3 DAG de orquestación}
+
+\begin{center}
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+    t/.style={draw=azul, fill=celeste, rounded corners, align=center,
+              minimum height=0.85cm, text width=2.95cm, font=\scriptsize, inner sep=2pt},
+    g/.style={t, draw=rojo, fill=red!6},
+    s/.style={t, draw=verde, fill=green!7},
+    arr/.style={-{Latex[length=1.6mm]}, thick},
+    lab/.style={font=\scriptsize\bfseries, anchor=west, text=azul},
+    node distance=0.35cm and 0.45cm
+]
+\node[lab] at (-8.6, 0.85) {DAG \texttt{ingesta\_horaria} \textmd{(cada hora, :05)}};
+\node[s] (h1) at (-7.2,0) {esperar\_lote\\\texttt{HH.jsonl.gz} (sensor)};
+\node[t, right=of h1] (h2) {ingesta\_bronze\\mediciones(hora)};
+\node[t, right=of h2] (h3) {registrar\\control\_lotes};
+\draw[arr] (h1) -- (h2); \draw[arr] (h2) -- (h3);
+\node[lab] at (2.0, 0.85) {DAG \texttt{catalogo\_recetas} \textmd{(mensual)}};
+\node[t] (m1) at (3.25,0) {ingesta\_bronze\\recetas};
+\node[t, right=of m1] (m2) {silver\_recetas\\(R1, R2)};
+\draw[arr] (m1) -- (m2);
+\node[lab] at (-8.6,-1.15) {DAG \texttt{pipeline\_diario} \textmd{(08:15 UTC; corte = 00:00 local de cada zona)}};
+\node[s] (d0) at (-7.2,-2.1) {esperar los 24 lotes\\horarios del día};
+\node[t, below=of d0] (d1) {extraer\_oltp\\(vinculaciones, comidas)};
+\node[t, below=of d1] (d2) {ingesta\_bronze\\sesiones};
+\node[t, right=0.9cm of d0] (e2) {silver\_mediciones\\fechas afectadas\\(M1--M6)};
+\node[t, right=0.9cm of d1] (e1) {silver\_vinculaciones\\y silver\_comidas (C)};
+\node[t, right=0.9cm of d2] (e3) {silver\_sesiones\\(S)};
+\node[g, right=0.9cm of e1] (f1) {controles\_calidad\\(umbrales; detiene\\si falla)};
+\node[t, right=0.9cm of f1] (f2) {gold\_dimensiones\\y gold\_hechos};
+\node[t, above=of f2] (f3) {fact\_actividad\\al\_corte($d$)};
+\node[t, below=of f2] (f4) {dataset A3 y\\predicción (E3)};
+\node[t, right=0.6cm of f4] (f5) {publicar\_resumen\\(caché de la app)};
+\draw[arr] (d0) -- (e2); \draw[arr] (d1) -- (e1); \draw[arr] (d2) -- (e3);
+\draw[arr] (e1) -- (e2); \draw[arr] (e1) -- (e3);
+\draw[arr] (e1) -- (f1); \draw[arr] (e2) -| (f1); \draw[arr] (e3) -| (f1);
+\draw[arr] (f1) -- (f2); \draw[arr] (f2) -- (f3); \draw[arr] (f2) -- (f4);
+\draw[arr] (f3) -| (f5); \draw[arr] (f4) -- (f5);
+\draw[arr, dashed] (m2.south) |- ++(0,-0.55) -| (f2.north east);
+\draw[arr, dashed] (h3.south) |- ++(0,-0.5) -| (d0.north);
+\end{tikzpicture}}
+{\small\emph{Imagen confeccionada con Claude.}}
+\end{center}
+
+Hay tres DAG. El \textbf{horario} carga cada lote recibido a bronze apenas llega, para repartir la ingesta
+durante el día. El \textbf{diario} corre a las 08:15 UTC: es después del último corte (00:00 de Los Ángeles
+son las 08:00 UTC) y deja casi 4 horas antes de las 07:00 de Nueva York (12:00 UTC), la exigencia de la E1.
+No hace falta un DAG por zona horaria, porque el corte está en los datos
+(\codigo{ts\_recepcion} anterior a las 00:00 locales de cada usuario) y no en la hora de ejecución. Así,
+reejecutar el día más tarde produce exactamente las mismas variables. El \textbf{mensual} actualiza el
+catálogo de recetas. Cada tarea se reintenta 3 veces con espera creciente (5, 10 y 20 min); si falla de
+nuevo, se notifica.
+
+\textbf{Qué está implementado y qué es diseño.} El notebook ejecuta en secuencia las mismas tareas, sin
+orquestador: ingesta por día de recepción, silver, controles, gold y consultas. Sensores, horarios,
+reintentos automáticos y notificaciones son diseño para producción. La tarea \codigo{controles\_calidad} sí
+está implementada (notebook, sección 4.3). Compara 6 indicadores con umbrales: cuarentena M2--M4 $\le 0{,}1$\,\%,
+frecuencia cardíaca nula $\le 10$\,\%, duplicados $\le 5$\,\%, ningún conflicto de valores, comidas sin
+receta $\le 1$\,\% y silver incremental idéntico al reconstruido. Si uno falla, lanza una excepción y gold
+no se construye. Los umbrales son una primera propuesta, con holgura respecto de lo observado
+(2,1\,\% de duplicados y 2,2\,\% de frecuencia cardíaca nula).
+
+\sub{2.4 Reintentos, idempotencia y registros atrasados}
+
+\textbf{Idempotencia.} Toda tarea escribe primero en \codigo{\_staging/} y luego \emph{reemplaza} la
+partición destino completa: renombra la anterior a \codigo{X.old}, mueve la nueva a \codigo{X} y borra
+\codigo{X.old}. Una falla a mitad de carga no publica nada, y reejecutar produce la misma partición: no se
+agregan filas, se sobrescriben. Este reemplazo \textbf{no es atómico}: si el proceso cae entre los dos
+renombres, la partición queda solo como \codigo{X.old}. Por eso cada publicación parte con
+\codigo{recuperar()}, que restaura \codigo{X.old} si falta \codigo{X} (o la borra si \codigo{X} ya existe),
+y luego el reintento la vuelve a escribir. Un lector que consulte justo en esa ventana podría no ver la
+partición. La atomicidad real exige un formato de tabla con registro de transacciones (Delta Lake o
+Iceberg), que se evaluará en la E3. La tabla \codigo{control\_lotes} se
+actualiza con \codigo{DELETE} + \codigo{INSERT} por día de recepción. Las tareas reciben la fecha lógica
+como parámetro (no usan \codigo{now()}), así que un reintento de ayer procesa los datos de ayer. El notebook
+lo verifica (sección 2): tras una falla simulada con 12 de 24 lotes, dos reintentos y una caída simulada
+entre los dos renombres seguida de recuperación, bronze queda con exactamente las mismas filas; una carga ingenua por \emph{append} habría agregado el día dos veces
+(178.334 filas en la muestra; 551.706 con los 300 usuarios). Además, silver deduplica por la clave lógica (\codigo{device\_id}, \codigo{ts\_medicion}), lo que
+protege de los reenvíos del propio reloj, que llegan en lotes distintos.
+
+\textbf{Atrasos.} Cada lote nuevo determina qué fechas locales toca y solo esas particiones de silver se
+recalculan, a partir de todo bronze desde la fecha afectada más antigua (una lectura nunca se recibe antes
+de medirse). En los 7 días procesados de forma incremental, cada día reescribió entre 3 y 5 particiones y
+tardó unos 2 s. El silver incremental resultó \textbf{idéntico} al reconstruido desde cero (mismas filas,
+mismos pasos y misma firma \emph{hash}). Con un atraso máximo observado de 108 h, en producción la
+relectura se acota a 7 días de bronze. Los lotes que lleguen después se siguen procesando, porque las
+fechas afectadas salen del lote mismo. \codigo{fact\_actividad\_al\_corte} no cambia con los atrasos, porque
+solo usa lo recibido antes del corte; el objetivo (versión final) sí cambia, por lo que en la E3 solo se
+usarán objetivos con al menos 5 días de antigüedad.
+
+\seccion{3. Implementación mínima}
+
+\textbf{Herramienta y muestra.} DuckDB 2.0 en un notebook, con entorno \codigo{uv}
+(\codigo{pyproject.toml} y \codigo{uv.lock}). La muestra es un tercio de los usuarios
+(\codigo{md5(AuthorId) mod 3 = 0}): 98 usuarios y 103 relojes con sus 61 días completos. Se muestrea por
+usuario porque el objetivo necesita la serie diaria completa de cada uno. El criterio es determinista.
+El mismo notebook se ejecutó también con los 300 usuarios (\codigo{INF3862\_MUESTRA=todos}, anexo
+\codigo{pipeline\_E2\_todos.ipynb}); las tablas muestran ambas cifras. Los pasos del enunciado son:
+(1) carga cruda por día de recepción a bronze; (2) reglas de calidad con su conteo; (3) silver en Parquet
+particionado por \codigo{fecha\_local}, la partición propuesta en la E1; (4) gold con las tres dimensiones
+y las tres tablas de hechos; (5) consultas A1--A3. El notebook corre de principio a fin en menos de 2 min
+(muestra) y en unos 3 min (completo), y \codigo{datos/README.md} explica cómo obtener los datos.
+
+\sub{3.1 Reglas de calidad y su efecto}
+
+{\small
+\noindent\begin{tabularx}{\linewidth}{@{}L{0.75cm}XL{2.0cm}R{2.35cm}R{2.45cm}@{}}
+\toprule
+\textbf{Regla} & \textbf{Qué verifica} & \textbf{Acción} & \textbf{Muestra} & \textbf{300 usuarios}\\
+\midrule
+M1 & Esquema común: FitBand 2 renombrado (\codigo{dev}, \codigo{fc}, \codigo{steps}\ldots) y epoch ms a UTC & corrige & 518.203 & 2.024.685\\
+M2 & Tipos convertibles (reloj, fechas, pasos, calorías) & cuarentena & 0 & 0\\
+M3 & El reloj existe y la lectura cae dentro de una vinculación & cuarentena & 0 & 0\\
+M4 & Pasos y calorías $\ge 0$; recepción no anterior a la medición & cuarentena & 0 & 0\\
+M5 & Frecuencia cardíaca fuera de [30, 220] lpm / nula & a nulo / se conserva & 0 / 121.220 & 13 / 349.931\\
+M6 & Duplicado por (\codigo{device\_id}, \codigo{ts\_medicion}); queda la recepción más temprana & elimina & 118.157 & 345.599\\
+   & \quad de ellos, con valores distintos & registra & 0 & 0\\
+S1 & Sesiones duplicadas exactas & elimina & 12 & 48\\
+C1 & Comidas con \codigo{RecipeId} inexistente & cuarentena & 19 & 48\\
+C3 & Comidas anteriores a la primera vinculación & marca & 270 & 1.164\\
+R2 & \codigo{Calories} por porción fuera de [0, 5000]: recetas del catálogo / comidas afectadas & a nulo & 2.615 / 80 & 2.615 / 242\\
+\midrule
+ & \textbf{Filas de mediciones en bronze} & & \textbf{5.569.635} & \textbf{15.540.132}\\
+ & \textbf{Filas de mediciones en silver} & & \textbf{5.451.478} & \textbf{15.194.533}\\
+\bottomrule
+\end{tabularx}
+}
+
+\vspace{2pt}
+Sin M6, los pasos totales se inflarían un 2,3\,\%, justo en los usuarios cuyos relojes reintentan
+la sincronización. M1 es la regla que más filas toca: sin ella, el 13\,\% de las
+lecturas (FitBand 2) quedaría sin reloj ni fecha. M2--M4 no afectan filas en estos datos, pero se
+mantienen como controles: un valor distinto de cero en producción indicaría un cambio de formato de la
+fuente. M5 conserva la fila (sus pasos son válidos) y solo anula la frecuencia cardíaca imposible. C3 no es
+un error: son comidas registradas antes de tener reloj; se conservan, pero quedan fuera del calendario del
+dataset. En R2, el catálogo tiene recetas con hasta 612.854 kcal por porción; sin la regla, 242 comidas
+inflarían la energía preparada. Las filas rechazadas quedan en \codigo{silver/rechazos\_mediciones}.
+
+\textbf{Atrasos por modelo (UTC, 300 usuarios).} Pulso S: mediana 1,1 h y p99 26 h; FitBand 2: mediana
+7,5 h y p99 58 h. Al corte de las 00:00 locales falta el 8\,\% de las lecturas de Pulso S y el
+40\,\% de las de FitBand 2; en conjunto, el 12,2\,\% de las lecturas llega después del corte local
+(distinto del 14,4\,\% que se recibe otro día UTC, porque el corte local cae entre 5 y 8 h después de la
+medianoche UTC). La versión al corte tiene un 13,2\,\% menos de pasos que la final. Eso es lo que el modelo no verá al predecir, y la razón de construir \codigo{fact\_actividad\_al\_corte}.
+
+\sub{3.2 Capa gold y consultas de la E1}
+
+Con los 300 usuarios, \codigo{fact\_actividad\_diaria} tiene 16.330 filas usuario-día (203~KB),
+\codigo{fact\_actividad\_al\_corte} 15.291, \codigo{fact\_comida} 22.024, y las dimensiones 60 fechas,
+300 usuarios y 522.517 recetas. \textbf{Umbral de cobertura:} en la versión final casi todos los días
+tienen 15--16 h o 23--24 h con lecturas, y solo 22 de 16.330 (0,13\,\%) quedan bajo 12 h. Una hipótesis
+compatible con el grupo de 15--16 h es que parte de los usuarios se saca el reloj de noche; los datos no
+permiten confirmarla. Se fija el umbral en \textbf{12 h}: separa los días parciales sin excluir ese patrón.
+Se aplica solo al \emph{objetivo}, porque al corte 1.638 de 15.291 días (10,7\,\%) quedan bajo 12 h, en su
+mayoría por lecturas que aún no llegan. Para las variables, esa cobertura incompleta es información
+(\codigo{cobertura\_h}).
+
+\begin{center}
+\includegraphics[width=0.86\linewidth]{cobertura_todos.png}\\
+{\small Cobertura diaria de la versión final (\codigo{fact\_actividad\_diaria}) y de la versión al corte
+(\codigo{fact\_actividad\_al\_corte}), 300 usuarios. Figura generada por el notebook.}
+\end{center}
+\vspace{-4pt}
+
+\begin{itemize}
+  \item \textbf{A1} (actividad por usuario, últimas 4 semanas, días con al menos 12 h): 300 usuarios; mediana
+  del promedio diario, 8.843 pasos. Ajustes: período explícito y cobertura en horas.
+  \item \textbf{A2} (actividad frente a energía preparada): días hábiles 8.371 pasos y 1.488 kcal
+  preparadas; fines de semana 8.443 pasos y 1.494 kcal. No hay diferencia apreciable, un primer indicio
+  de que el día de la semana aportará poco al modelo. Ajuste: filtro de cobertura.
+  \item \textbf{A3} (dataset del objetivo): 16.033 filas de 300 usuarios, con calendario continuo,
+  variables al corte, ventanas de 7 días y objetivo del día siguiente con al menos 12 h. Se guarda en
+  \codigo{gold/dataset\_pasos.parquet} para la E3. Ajuste: comidas al corte unidas a la zona horaria del
+  usuario. Como \codigo{comidas.csv} no trae la hora de registro, se usa \codigo{fecha\_hora} (preparación)
+  como aproximación, la misma limitación declarada en la E1.
+  \item \textbf{Validación explícita de fuga} (se ejecuta en cada corrida y detiene el notebook si falla):
+  el corte se recalcula con una expresión distinta (\codigo{AT TIME ZONE} en vez de \codigo{timezone()}) y se
+  comprueba en un caso conocido (00:00 de Nueva York = 05:00 UTC). \codigo{fact\_actividad\_al\_corte}
+  contiene exactamente las 13.345.032 lecturas recibidas antes del corte, y quedan fuera las 1.849.501
+  recibidas después (12,2\,\%; 300 usuarios). Ninguna comida usada en A3 se registró después del corte, y en ningún día la versión al
+  corte supera a la final.
+\end{itemize}
+
+\seccion{4. Medir y explicar}
+
+Consulta medida: la agregación de A1 sobre \textbf{silver} (pasos y horas con lectura por usuario en la
+última semana completa), que es la base de \codigo{fact\_actividad\_diaria} y la que más datos toca. Se
+compara CSV frente a Parquet y, en Parquet, con y sin filtro sobre la columna de partición. Las tres
+consultas seleccionan la misma semana \emph{local}: con poda, filtrando \codigo{fecha\_local}; sin poda,
+calculando la fecha local desde \codigo{ts\_medicion} y la zona horaria, más un rango UTC que contiene esa
+semana para que DuckDB pueda usar las estadísticas min/max. El notebook verifica que las tres devuelven
+exactamente el mismo resultado. Las cifras son la mediana de 5 ejecuciones con caché caliente; los bytes salen
+del perfilador de DuckDB (\codigo{total\_bytes\_read}).
+
+{\small
+\noindent\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}XR{1.15cm}R{1.45cm}R{1.15cm}R{1.45cm}R{1.6cm}R{1.75cm}@{}}
+\toprule
+& \multicolumn{2}{c}{\textbf{Muestra (5,5 M filas)}} & \multicolumn{4}{c}{\textbf{300 usuarios (15,2 M filas)}}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-7}
+\textbf{Caso} & \textbf{ms} & \textbf{MB leídos} & \textbf{ms} & \textbf{MB leídos} & \textbf{Archivos} & \textbf{Row groups}\\
+\midrule
+CSV (1 archivo), filtro \codigo{fecha\_local} & 1.252 & 713,0 & 3.496 & 1.992,2 & 1 & ---\\
+Parquet, filtro de partición \codigo{fecha\_local} & 17,1 & 0,56 & 43,5 & 1,34 & 7 de 60 & 21 de 21\\
+Parquet, sin filtro de partición & 94,3 & 2,19 & 297,9 & 4,25 & 60 de 60 & 27 de 159\\
+\midrule
+Tamaño en disco de silver & \multicolumn{2}{c}{CSV 713 MB / Parquet 19 MB} & \multicolumn{4}{c}{CSV 1.992 MB / Parquet 51 MB (39 veces menos)}\\
+\bottomrule
+\end{tabularx}
+}
+
+\vspace{2pt}
+\textbf{CSV frente a Parquet (80 veces más rápido, 1.500 veces menos bytes).} El CSV está organizado por
+filas: para filtrar por fecha hay que leer y \emph{parsear} cada línea completa, incluidas las 13 columnas
+que la consulta no usa. Además ocupa 131 bytes por lectura porque repite como texto la zona horaria, el
+modelo y dos fechas ISO en cada fila. Parquet es columnar: lee solo \codigo{AuthorId}, \codigo{pasos} y
+\codigo{hora\_local} (\codigo{fecha\_local} está en el nombre de la carpeta). La compresión también es por
+columna: \codigo{modelo} y \codigo{zona\_horaria} se codifican con diccionario y casi no ocupan
+(0,04--0,05~MB), \codigo{ts\_medicion} pasa de 38 a 10~MB comprimida, y en total una lectura
+ocupa 3,4 bytes. Las columnas que más pesan son las medidas ruidosas (calorías y frecuencia cardíaca, con
+razón de compresión de 1,3--1,4), que la consulta no lee.
+
+\textbf{Poda de particiones.} Con el filtro sobre \codigo{fecha\_local}, DuckDB descarta 53 de las 60
+carpetas \emph{sin abrirlas}, a partir de su nombre. Sin ese filtro tiene que abrir los 60 archivos y leer sus
+metadatos; con el rango UTC descarta 132 de 159 \emph{row groups} mediante las estadísticas min/max
+(\emph{zone maps}), pero el rango UTC cubre 9 días para no perder ninguna zona horaria, así que escanea
+2,1 M de filas en vez de 1,9 M. Además, debe convertir cada \codigo{ts\_medicion} a hora local para
+decidir si la fila entra. En total lee 3,2 veces más bytes y tarda 6,8 veces más. Sin las estadísticas
+min/max (por ejemplo, con datos sin ordenar) leería todas las filas. Además, la diferencia crece con el historial:
+el costo de la poda por carpeta depende del período consultado, mientras que el de abrir cada archivo
+depende de todo lo almacenado. Con 3 años habría más de 1.000 carpetas que abrir para leer 7.
+Los tiempos absolutos dependen del caché y del computador; la diferencia en bytes leídos no.
+
+\seccion{5. ¿Realmente necesitamos Big Data?}
+
+\textbf{Supuestos.} Se supone que \textbf{todos los relojes están activos todos los días}: las 952
+lecturas por reloj se midieron sobre días con al menos una lectura, así que las cifras son una cota
+superior (con días sin uso, el volumen baja en la misma proporción). Escenario base: todos los usuarios de Food.com con reloj, 299.892 usuarios distintos
+entre reseñas y autores, y 1,05 relojes por usuario, como en los datos (315.000 relojes, unas 1.000 veces
+lo entregado). Escenario $\times 100$: 30 millones de usuarios. Parámetros medidos con los 300 usuarios: 952
+lecturas recibidas por reloj y día activo (931 tras deduplicar); 7,4 bytes por lectura en JSONL.gz, 3,4 en
+bronze y 3,4 en silver; 1,35 comidas y 0,29 sesiones por usuario-día; 12 bytes por fila de
+\codigo{fact\_actividad\_diaria}. Para Food.com, el ritmo histórico de recetas y reseñas entre 2016--2018
+(342 recetas y 2.182 reseñas al mes) y en su máximo de 2008 (5.790 y 16.915).
+
+{\footnotesize
+\noindent\begin{tabularx}{\linewidth}{@{}L{2.2cm}XR{2.9cm}R{2.9cm}R{2.9cm}@{}}
+\toprule
+\textbf{Fuente} & \textbf{Crecimiento (escenario base)} & \textbf{1 año} & \textbf{3 años} & \textbf{$\times 100$, 3 años}\\
+\midrule
+Mediciones & 300 M de lecturas al día; 2,2 GB/día en JSONL.gz + 2,0 GB/día en bronze y silver & 110 mil M; 1,5 TB & 330 mil M; 4,6 TB & 33 billones; 460 TB\\
+Comidas & 405 mil al día (transacción en línea) & 148 M; 2,3 GB & 444 M; 7 GB & 0,7 TB\\
+Sesiones & 88 mil al día (evento al cerrar) & 32 M; 0,5 GB & 96 M; 1,6 GB & 160 GB\\
+Relojes y vinculaciones & 315 mil iniciales + $\approx$90 mil cambios al año (5\,\% cambió en 2 meses) & 405 mil; $<$20 MB & 585 mil; $<$30 MB & 3 GB\\
+Recetas & 340--5.800 al mes; carga mensual del catálogo & +4--70 mil; $<$25 MB & +12--210 mil; $<$75 MB & no escala con usuarios\\
+Reseñas & 2.200--17.000 al mes (más si los usuarios con reloj reseñan más) & +26--200 mil; $<$25 MB & +80--610 mil; $<$75 MB & $\approx$100$\times$: $<$8 GB\\
+Gold & 1 fila usuario-día por hecho; 110 M de filas al año & 1,4 GB & 4 GB & 0,4 TB\\
+\bottomrule
+\end{tabularx}
+}
+
+\vspace{2pt}
+Las mediciones son más del 99\,\% del volumen; el resto de las fuentes cabe holgadamente en una base
+operacional o en unos pocos archivos Parquet incluso en el escenario $\times 100$.
+
+\textbf{¿Sigue funcionando en una máquina?} La reconstrucción completa de silver procesó 15,5 M de lecturas
+en 32 s en este computador (4 hilos, unas 490 mil lecturas por segundo) con 4,3 GB de memoria máxima
+(el tiempo varía un 10--40\,\% entre ejecuciones; se usa la última).
+Extrapolando de forma lineal:
+
+{\small
+\noindent\begin{tabularx}{\linewidth}{@{}L{3.1cm}XXX@{}}
+\toprule
+\textbf{Recurso} & \textbf{Hoy (300 usuarios)} & \textbf{Base (300 mil usuarios)} & \textbf{$\times 100$ (30 M usuarios)}\\
+\midrule
+Tiempo del batch diario & segundos & 10 min, o 41 min releyendo 4 días de bronze por los atrasos: cabe en la ventana de 3 h 45 min & 17 h por día (68 h con la relectura): \textbf{no cabe}\\
+Reproceso de todo el historial (cambio de regla) & 32 s & 2,6 días por año de historia: \textbf{deja de ser práctico} & 260 días por año de historia\\
+Disco & 470 MB & 4,2 GB/día: el disco libre de un portátil (51 GB) se llena en 12 días; con almacenamiento de objetos, sin problema & 420 GB/día; 154 TB/año\\
+Memoria & 4,3 GB & DuckDB procesa fuera de memoria (\emph{spill} a disco): no es el primer límite, pero hace más lento el batch & la deduplicación de un día (30 mil M de filas, del orden de 1 TB en memoria) supera ampliamente los 16 GB del nodo considerado\\
+\bottomrule
+\end{tabularx}
+}
+
+\vspace{2pt}
+El primer recurso que se agota es el \textbf{disco local} (días, con todos los usuarios), y se resuelve sin
+distribuir: bronze y silver pasan a almacenamiento de objetos y el cómputo sigue en un nodo. El segundo es el
+\textbf{tiempo de los reprocesos históricos} (2,6 días por año de historia), que se puede mitigar reprocesando
+por particiones en paralelo. En el escenario $\times 100$ se agota el \textbf{tiempo del batch diario}
+(17 h para un día de datos, 68 h con la relectura de atrasos): ahí un solo nodo no alcanza, aunque se escale verticalmente.
+
+\textbf{Si se llevara a Spark.} Las reglas M1--M5 son transformaciones fila a fila (\emph{narrow}): no
+provocan \emph{shuffle}. La unión con vinculaciones (315 mil filas) y con \codigo{dim\_receta} (solo 4
+columnas, unos 10~MB) se resuelve como \emph{broadcast join}, también sin shuffle. Provocan shuffle:
+(1) la deduplicación por (\codigo{device\_id}, \codigo{ts\_medicion}), que es la más grande porque mueve
+todas las lecturas; (2) la agregación por usuario-día; (3) la unión de actividad con sesiones y comidas por
+(usuario, fecha); (4) la ventana de 7 días por usuario de A3; y (5) la escritura particionada por
+\codigo{fecha\_local}. Para reducirlo, se redistribuye por \codigo{AuthorId} justo después del
+\emph{broadcast} de vinculaciones, y la deduplicación se escribe por usuario: se agrupa por
+(\codigo{AuthorId}, \codigo{device\_id}, \codigo{ts\_medicion}), que equivale a la clave lógica porque cada
+reloj pertenece a un único usuario. Así, la deduplicación, la agregación diaria y la ventana piden datos
+agrupados por \codigo{AuthorId}, y Spark \emph{puede} reutilizar esa distribución sin redistribuir de nuevo.
+Que (1)--(4) se resuelvan con un único shuffle no está garantizado: depende del plan físico que elija el
+optimizador (número de particiones, si una agregación exige otra distribución, el tipo de join), y se debe
+verificar con \codigo{explain()}, contando los \codigo{Exchange}. En disco, silver se mantiene particionado por
+fecha y además se agrupa por \codigo{AuthorId} en \emph{buckets} (por ejemplo, 256), para que los joins de
+gold no vuelvan a redistribuir.
+No hay claves muy cargadas (el usuario con más lecturas tiene 1,7 veces la mediana), por lo que no hace
+falta \emph{salting}.
+
+\textbf{Conclusión: no todavía.} Hoy el caso son 470~MB y el pipeline corre en segundos en un portátil;
+Spark solo agregaría un clúster que operar. Incluso con todos los usuarios de Food.com, el batch diario
+cabe en un nodo (DuckDB) leyendo desde almacenamiento de objetos. El procesamiento distribuido se justifica
+cuando el batch diario supere la ventana de 3 h 45 min, lo que ocurre entre el escenario base y el
+$\times 100$, o cuando los reprocesos históricos deban terminar en horas. Como el pipeline ya está escrito
+en SQL sobre Parquet particionado, migrarlo a Spark SQL no exige rediseñar las capas.
+
+\seccion{6. Registro de decisiones y próximos pasos}
+
+El registro completo está en \codigo{decisiones.md}, con 18 filas nuevas de la E2. Las decisiones que
+\emph{cambian} la E1 son: la zona horaria de cálculo (corrige las cifras de atraso), la cobertura en
+horas en vez de minutos y gold sin particionar. Las nuevas son: ELT; bronze con los campos crudos como texto;
+DuckDB como motor; muestra por usuario; reemplazo de particiones con recuperación ante caídas; recálculo de
+las fechas afectadas; control de calidad antes de gold; validación explícita de fuga; comparación con y sin
+poda sobre la misma semana local;
+nulos para la frecuencia cardíaca y las calorías fuera de rango; cuarentena; un DAG diario con corte
+explícito; meta de pasos por defecto (8.000, porque no viene en los datos); y escala en un nodo por ahora.
+\textbf{Para la E3:} entrenar el modelo base sobre \codigo{gold/dataset\_pasos.parquet} con separación
+temporal y objetivos de al menos 5 días de antigüedad, y evaluar Delta o Iceberg para versionar silver y gold.
+
+\end{document}
