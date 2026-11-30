@@ -1,0 +1,18 @@
+[project]
+name = "inf3862-proyecto-recetas-wearables"
+version = "0.2.0"
+description = "INF3862 - Plataforma de datos para predecir la actividad física diaria (recetas y wearables)"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "duckdb>=1.4",
+    "pandas>=2.2",
+    "pyarrow>=17",
+    "matplotlib>=3.9",
+    "jupyterlab>=4.2",
+    "nbconvert>=7.16",
+    "ipykernel>=6.29",
+]
+
+[tool.uv]
+package = false

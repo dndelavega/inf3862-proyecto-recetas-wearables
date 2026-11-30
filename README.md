@@ -21,7 +21,7 @@ registradas y el catálogo de recetas de Food.com.
 | Entrega | Fecha | Contenido | Archivos |
 |---|---|---|---|
 | E1 · Diseño de datos | 16-11-2026 | Objetivo, fuentes, modelos OLTP/OLAP, consultas y arquitectura inicial | [`entregas/E1/informe.pdf`](entregas/E1/informe.pdf), fuente LaTeX en [`entregas/E1/anexos/`](entregas/E1/anexos/) |
-| E2 · Ingesta y procesamiento | 30-11-2026 | Pendiente | `entregas/E2/` |
+| E2 · Ingesta y procesamiento | 30-11-2026 | Pipeline ELT bronze/silver/gold en DuckDB, reglas de calidad, medición CSV vs. Parquet y análisis de escala | [`entregas/E2/informe.pdf`](entregas/E2/informe.pdf), notebook [`entregas/E2/src/pipeline_E2.ipynb`](entregas/E2/src/pipeline_E2.ipynb), anexos en [`entregas/E2/anexos/`](entregas/E2/anexos/) |
 | E3 · Datos para ML y arquitectura final | 14-12-2026 | Pendiente | `entregas/E3/` |
 
 - Registro de decisiones: [`decisiones.md`](decisiones.md)
@@ -32,17 +32,44 @@ registradas y el catálogo de recetas de Food.com.
 ```
 .
 ├── README.md
+├── pyproject.toml       dependencias del proyecto (uv)
+├── uv.lock              versiones exactas para reproducir el entorno
 ├── decisiones.md
 ├── datos/
-│   └── README.md        instrucciones para obtener los datos (no se versionan)
+│   └── README.md        instrucciones para obtener los datos y la muestra (no se versionan)
 └── entregas/
-    └── E1/
+    ├── E1/
+    │   ├── informe.pdf
+    │   └── anexos/      fuente LaTeX del informe y script de inventario de datos
+    └── E2/
         ├── informe.pdf
-        └── anexos/      fuente LaTeX del informe y script de inventario de datos
+        ├── src/
+        │   └── pipeline_E2.ipynb    notebook ejecutable (muestra de ~100 usuarios)
+        └── anexos/
+            ├── Entrega2_INF3862.tex      fuente LaTeX del informe
+            ├── pipeline_E2_todos.ipynb   misma ejecución con los 300 usuarios
+            ├── metricas_E2_*.json        cifras citadas en el informe
+            └── cobertura_*.png             gráfico de cobertura (final vs. al corte)
 ```
 
-A partir de la E2 se agregarán `pyproject.toml` y `uv.lock`, junto con el notebook en
-`entregas/E2/src/`. El entorno se preparará con `uv sync` y se ejecutará con `uv run`.
+## Ejecutar el pipeline de la E2
+
+Requiere [uv](https://docs.astral.sh/uv/) (`brew install uv` o `pip install uv`) y los datos en
+`datos/datos_proyecto_INF3862/` (ver [`datos/README.md`](datos/README.md)). Desde la raíz del repositorio:
+
+```bash
+uv sync
+uv run jupyter nbconvert --to notebook --execute --inplace entregas/E2/src/pipeline_E2.ipynb
+```
+
+o, para recorrerlo celda a celda, `uv run jupyter lab entregas/E2/src/pipeline_E2.ipynb`.
+La ejecución completa tarda unos 2 minutos sobre la muestra y genera el lakehouse local en
+`datos/lakehouse/` (bronze, silver y gold en Parquet), que se borra y reconstruye en cada ejecución.
+Con `INF3862_MUESTRA=todos` se procesan los 300 usuarios:
+
+```bash
+INF3862_MUESTRA=todos uv run jupyter nbconvert --to notebook --execute entregas/E2/src/pipeline_E2.ipynb --output pipeline_E2_todos.ipynb --output-dir entregas/E2/anexos
+```
 
 ## Reproducir las cifras de datos de la E1
 
@@ -54,10 +81,11 @@ que requiere `duckdb`:
 python entregas/E1/anexos/inventario_datos.py datos/datos_proyecto_INF3862
 ```
 
-## Compilar el informe de la E1
+## Compilar los informes
 
-El informe se compila con pdfLaTeX desde `entregas/E1/anexos/`:
+Cada informe se compila con pdfLaTeX desde la carpeta `anexos/` de su entrega:
 
 ```bash
 pdflatex Entrega1_INF3862.tex && pdflatex Entrega1_INF3862.tex
+pdflatex Entrega2_INF3862.tex && pdflatex Entrega2_INF3862.tex
 ```
