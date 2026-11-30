@@ -3,7 +3,7 @@
   "duckdb": "2.0.1",
   "python": "3.13.5",
   "maquina": "Darwin x86_64, 8 CPU",
-  "bronze_segundos_54_dias": 11.4,
+  "bronze_segundos_54_dias": 11.1,
   "idempotencia": [
     {
       "situacion": "antes",
@@ -31,8 +31,8 @@
       "diferencia": 551706
     }
   ],
-  "silver_backfill_segundos": 29.5,
-  "silver_completo_segundos": 31.78,
+  "silver_backfill_segundos": 25.1,
+  "silver_completo_segundos": 32.43,
   "reglas_mediciones": {
     "filas_bronze": 15540132,
     "m1_fitband_normalizadas": 2024685,
@@ -91,11 +91,6 @@
       "filas": 0
     },
     {
-      "regla": "C3",
-      "descripcion": "comidas antes de la primera vinculación",
-      "filas": 1164
-    },
-    {
       "regla": "S4",
       "descripcion": "distancia nula fuera de fuerza",
       "filas": 0
@@ -104,6 +99,11 @@
       "regla": "C1",
       "descripcion": "comidas con RecipeId inexistente",
       "filas": 48
+    },
+    {
+      "regla": "C3",
+      "descripcion": "comidas antes de la primera vinculación",
+      "filas": 1164
     },
     {
       "regla": "R2",
@@ -170,14 +170,18 @@
     "recibidas_antes_del_corte": 13345032.0,
     "recibidas_despues_del_corte": 1849501.0,
     "pct_excluidas_por_el_corte": 12.17,
-    "comidas_registradas_despues_del_corte": 0
+    "usuario_dias_comparados": 15291,
+    "usuario_dias_distintos": 0,
+    "comidas_con_fecha_hora_despues_del_corte": 0
   },
   "cobertura": {
     "umbral_horas": 12,
     "dias_bajo_umbral": 22,
     "dias_total": 16330,
     "al_corte_bajo_umbral": 1638,
-    "al_corte_total": 15291
+    "al_corte_total": 15291,
+    "sin_lectura_al_corte": 1039,
+    "pct_insuficiente_al_corte_sobre_final": 16.39
   },
   "a3": {
     "filas": 16033,
@@ -192,12 +196,12 @@
   "medicion": {
     "semana": "2008-02-06 a 2008-02-12",
     "csv_mb": 1992.2,
-    "parquet_mb": 51.2,
+    "parquet_mb": 51.4,
     "filas_silver": 15194533,
     "casos": [
       {
         "caso": "CSV, filtro fecha_local",
-        "mediana_ms": 3495.7,
+        "mediana_ms": 3664.6,
         "filas_escaneadas": 15194533,
         "archivos_leidos": 1,
         "row_groups": "0/0",
@@ -205,46 +209,46 @@
       },
       {
         "caso": "Parquet, filtro partición fecha_local",
-        "mediana_ms": 43.5,
+        "mediana_ms": 32.1,
         "filas_escaneadas": 1867255,
         "archivos_leidos": 7,
         "row_groups": "21/21",
-        "MB_leidos": 1.34
+        "MB_leidos": 1.35
       },
       {
         "caso": "Parquet, sin filtro de partición (ts_medicion + zona horaria)",
-        "mediana_ms": 297.9,
+        "mediana_ms": 232.9,
         "filas_escaneadas": 2130859,
         "archivos_leidos": 60,
         "row_groups": "27/159",
-        "MB_leidos": 4.25
+        "MB_leidos": 4.27
       }
     ]
   },
   "columnas_silver": [
     {
       "columna": "calorias",
-      "MB_comprimido": 14.44,
+      "MB_comprimido": 14.45,
       "MB_sin_comprimir": 19.3,
       "razon": 1.3
     },
     {
       "columna": "frecuencia_cardiaca",
-      "MB_comprimido": 12.09,
+      "MB_comprimido": 12.1,
       "MB_sin_comprimir": 16.73,
       "razon": 1.4
     },
     {
       "columna": "ts_medicion",
-      "MB_comprimido": 9.63,
-      "MB_sin_comprimir": 38.57,
-      "razon": 4.0
+      "MB_comprimido": 9.68,
+      "MB_sin_comprimir": 38.13,
+      "razon": 3.9
     },
     {
       "columna": "pasos",
-      "MB_comprimido": 9.38,
+      "MB_comprimido": 9.43,
       "MB_sin_comprimir": 14.55,
-      "razon": 1.6
+      "razon": 1.5
     },
     {
       "columna": "ts_recepcion",
@@ -256,7 +260,7 @@
       "columna": "_lote",
       "MB_comprimido": 0.33,
       "MB_sin_comprimir": 0.68,
-      "razon": 2.1
+      "razon": 2.0
     },
     {
       "columna": "hora_local",
@@ -271,22 +275,22 @@
       "razon": 6.3
     },
     {
-      "columna": "device_id",
-      "MB_comprimido": 0.1,
-      "MB_sin_comprimir": 0.22,
-      "razon": 2.2
-    },
-    {
       "columna": "AuthorId",
       "MB_comprimido": 0.1,
       "MB_sin_comprimir": 0.19,
       "razon": 1.9
     },
     {
+      "columna": "device_id",
+      "MB_comprimido": 0.1,
+      "MB_sin_comprimir": 0.22,
+      "razon": 2.3
+    },
+    {
       "columna": "zona_horaria",
       "MB_comprimido": 0.05,
       "MB_sin_comprimir": 0.06,
-      "razon": 1.2
+      "razon": 1.1
     },
     {
       "columna": "modelo",
@@ -298,7 +302,7 @@
       "columna": "fc_fuera_de_rango",
       "MB_comprimido": 0.01,
       "MB_sin_comprimir": 1.9,
-      "razon": 190.0
+      "razon": 253.9
     }
   ],
   "escala": {
@@ -313,11 +317,11 @@
     "comidas_por_usuario_dia": 1.351,
     "sesiones_por_usuario_dia": 0.293,
     "bytes_por_lectura_jsonl_gz": 7.43,
-    "bytes_por_lectura_bronze": 3.37,
-    "bytes_por_lectura_silver": 3.37,
+    "bytes_por_lectura_bronze": 3.36,
+    "bytes_por_lectura_silver": 3.38,
     "bytes_por_lectura_csv": 131.1,
-    "silver_filas_por_segundo": 488991,
-    "memoria_maxima_proceso_GB": 4.27
+    "silver_filas_por_segundo": 479190,
+    "memoria_maxima_proceso_GB": 3.52
   },
   "foodcom": {
     "usuarios_foodcom": 299892.0,
@@ -327,7 +331,7 @@
     "resenas_mes_2016_18": 2182.0
   },
   "silver_particiones": 60,
-  "bronze_mb": 52.4,
-  "silver_mb": 51.2,
-  "gold_kb": 10603.3
+  "bronze_mb": 52.3,
+  "silver_mb": 51.4,
+  "gold_kb": 10602.5
 }

@@ -168,7 +168,7 @@ Analista, modelo (E3), app (resumen).\\
 \node[t, right=of m1] (m2) {silver\_recetas\\(R1, R2)};
 \draw[arr] (m1) -- (m2);
 \node[lab] at (-8.6,-1.15) {DAG \texttt{pipeline\_diario} \textmd{(08:15 UTC; corte = 00:00 local de cada zona)}};
-\node[s] (d0) at (-7.2,-2.1) {esperar los 24 lotes\\horarios del día};
+\node[s] (d0) at (-7.2,-2.1) {esperar lotes recibidos\\hasta 08:00 UTC de $d{+}1$};
 \node[t, below=of d0] (d1) {extraer\_oltp\\(vinculaciones, comidas)};
 \node[t, below=of d1] (d2) {ingesta\_bronze\\sesiones};
 \node[t, right=0.9cm of d0] (e2) {silver\_mediciones\\fechas afectadas\\(M1--M6)};
@@ -193,6 +193,10 @@ Analista, modelo (E3), app (resumen).\\
 Hay tres DAG. El \textbf{horario} carga cada lote recibido a bronze apenas llega, para repartir la ingesta
 durante el día. El \textbf{diario} corre a las 08:15 UTC: es después del último corte (00:00 de Los Ángeles
 son las 08:00 UTC) y deja casi 4 horas antes de las 07:00 de Nueva York (12:00 UTC), la exigencia de la E1.
+Para la fecha local $d$ espera los lotes horarios recibidos hasta las 08:00 UTC de $d{+}1$ (los 24 del día UTC
+$d$ y los 8 primeros de $d{+}1$), que \codigo{control\_lotes} ya registra. La espera tiene un plazo de 1 h:
+si un lote no llega a las 09:15 UTC, el DAG sigue sin él, lo registra como faltante y esas lecturas entran
+después como atrasadas, sin poner en riesgo la ventana de predicción.
 No hace falta un DAG por zona horaria, porque el corte está en los datos
 (\codigo{ts\_recepcion} anterior a las 00:00 locales de cada usuario) y no en la hora de ejecución. Así,
 reejecutar el día más tarde produce exactamente las mismas variables. El \textbf{mensual} actualiza el
@@ -206,7 +210,7 @@ está implementada (notebook, sección 4.3). Compara 6 indicadores con umbrales:
 frecuencia cardíaca nula $\le 10$\,\%, duplicados $\le 5$\,\%, ningún conflicto de valores, comidas sin
 receta $\le 1$\,\% y silver incremental idéntico al reconstruido. Si uno falla, lanza una excepción y gold
 no se construye. Los umbrales son una primera propuesta, con holgura respecto de lo observado
-(2,1\,\% de duplicados y 2,2\,\% de frecuencia cardíaca nula).
+(con los 300 usuarios, 2,22\,\% de duplicados y 2,30\,\% de frecuencia cardíaca nula).
 
 \sub{2.4 Reintentos, idempotencia y registros atrasados}
 
@@ -299,7 +303,8 @@ tienen 15--16 h o 23--24 h con lecturas, y solo 22 de 16.330 (0,13\,\%) quedan b
 compatible con el grupo de 15--16 h es que parte de los usuarios se saca el reloj de noche; los datos no
 permiten confirmarla. Se fija el umbral en \textbf{12 h}: separa los días parciales sin excluir ese patrón.
 Se aplica solo al \emph{objetivo}, porque al corte 1.638 de 15.291 días (10,7\,\%) quedan bajo 12 h, en su
-mayoría por lecturas que aún no llegan. Para las variables, esa cobertura incompleta es información
+mayoría por lecturas que aún no llegan. Sobre la población común de los 16.330 días finales, hay además 1.039
+(6,4\,\%) sin ninguna lectura al corte: el 16,4\,\% de los días tiene cobertura insuficiente o nula al predecir. Para las variables, esa cobertura incompleta es información
 (\codigo{cobertura\_h}).
 
 \begin{center}
@@ -319,13 +324,16 @@ mayoría por lecturas que aún no llegan. Para las variables, esa cobertura inco
   variables al corte, ventanas de 7 días y objetivo del día siguiente con al menos 12 h. Se guarda en
   \codigo{gold/dataset\_pasos.parquet} para la E3. Ajuste: comidas al corte unidas a la zona horaria del
   usuario. Como \codigo{comidas.csv} no trae la hora de registro, se usa \codigo{fecha\_hora} (preparación)
-  como aproximación, la misma limitación declarada en la E1.
+  como aproximación, la misma limitación declarada en la E1. Las sesiones tampoco traen hora de recepción:
+  se suponen disponibles al terminar (\codigo{fin}), otra aproximación.
   \item \textbf{Validación explícita de fuga} (se ejecuta en cada corrida y detiene el notebook si falla):
   el corte se recalcula con una expresión distinta (\codigo{AT TIME ZONE} en vez de \codigo{timezone()}) y se
   comprueba en un caso conocido (00:00 de Nueva York = 05:00 UTC). \codigo{fact\_actividad\_al\_corte}
   contiene exactamente las 13.345.032 lecturas recibidas antes del corte, y quedan fuera las 1.849.501
-  recibidas después (12,2\,\%; 300 usuarios). Ninguna comida usada en A3 se registró después del corte, y en ningún día la versión al
-  corte supera a la final.
+  recibidas después (12,2\,\%; 300 usuarios). Lo mismo se comprueba por usuario y fecha: en los 15.291
+  usuario-días coinciden la cantidad de lecturas y la suma de pasos. En ningún día la versión al corte supera a la
+  final. Ninguna comida usada en A3 tiene \codigo{fecha\_hora} posterior al corte; como ese atributo es la hora
+  de preparación y no necesariamente la de registro, no se puede descartar del todo una fuga por esta fuente.
 \end{itemize}
 
 \seccion{4. Medir y explicar}
@@ -346,9 +354,9 @@ del perfilador de DuckDB (\codigo{total\_bytes\_read}).
 \cmidrule(lr){2-3}\cmidrule(l){4-7}
 \textbf{Caso} & \textbf{ms} & \textbf{MB leídos} & \textbf{ms} & \textbf{MB leídos} & \textbf{Archivos} & \textbf{Row groups}\\
 \midrule
-CSV (1 archivo), filtro \codigo{fecha\_local} & 1.252 & 713,0 & 3.496 & 1.992,2 & 1 & ---\\
-Parquet, filtro de partición \codigo{fecha\_local} & 17,1 & 0,56 & 43,5 & 1,34 & 7 de 60 & 21 de 21\\
-Parquet, sin filtro de partición & 94,3 & 2,19 & 297,9 & 4,25 & 60 de 60 & 27 de 159\\
+CSV (1 archivo), filtro \codigo{fecha\_local} & 1.387 & 713,0 & 3.665 & 1.992,2 & 1 & ---\\
+Parquet, filtro de partición \codigo{fecha\_local} & 19,7 & 0,56 & 32,1 & 1,35 & 7 de 60 & 21 de 21\\
+Parquet, sin filtro de partición & 99,3 & 2,19 & 232,9 & 4,27 & 60 de 60 & 27 de 159\\
 \midrule
 Tamaño en disco de silver & \multicolumn{2}{c}{CSV 713 MB / Parquet 19 MB} & \multicolumn{4}{c}{CSV 1.992 MB / Parquet 51 MB (39 veces menos)}\\
 \bottomrule
@@ -356,7 +364,7 @@ Tamaño en disco de silver & \multicolumn{2}{c}{CSV 713 MB / Parquet 19 MB} & \m
 }
 
 \vspace{2pt}
-\textbf{CSV frente a Parquet (80 veces más rápido, 1.500 veces menos bytes).} El CSV está organizado por
+\textbf{CSV frente a Parquet (110 veces más rápido, 1.500 veces menos bytes).} El CSV está organizado por
 filas: para filtrar por fecha hay que leer y \emph{parsear} cada línea completa, incluidas las 13 columnas
 que la consulta no usa. Además ocupa 131 bytes por lectura porque repite como texto la zona horaria, el
 modelo y dos fechas ISO en cada fila. Parquet es columnar: lee solo \codigo{AuthorId}, \codigo{pasos} y
@@ -371,7 +379,8 @@ carpetas \emph{sin abrirlas}, a partir de su nombre. Sin ese filtro tiene que ab
 metadatos; con el rango UTC descarta 132 de 159 \emph{row groups} mediante las estadísticas min/max
 (\emph{zone maps}), pero el rango UTC cubre 9 días para no perder ninguna zona horaria, así que escanea
 2,1 M de filas en vez de 1,9 M. Además, debe convertir cada \codigo{ts\_medicion} a hora local para
-decidir si la fila entra. En total lee 3,2 veces más bytes y tarda 6,8 veces más. Sin las estadísticas
+decidir si la fila entra. En total lee 3,2 veces más bytes y tarda 7,3 veces más; esa diferencia de tiempo
+no se debe solo a la poda, porque incluye abrir más archivos y la conversión de zona horaria. Sin las estadísticas
 min/max (por ejemplo, con datos sin ordenar) leería todas las filas. Además, la diferencia crece con el historial:
 el costo de la poda por carpeta depende del período consultado, mientras que el de abrir cada archivo
 depende de todo lo almacenado. Con 3 años habría más de 1.000 carpetas que abrir para leer 7.
@@ -410,7 +419,7 @@ Las mediciones son más del 99\,\% del volumen; el resto de las fuentes cabe hol
 operacional o en unos pocos archivos Parquet incluso en el escenario $\times 100$.
 
 \textbf{¿Sigue funcionando en una máquina?} La reconstrucción completa de silver procesó 15,5 M de lecturas
-en 32 s en este computador (4 hilos, unas 490 mil lecturas por segundo) con 4,3 GB de memoria máxima
+en 32 s en este computador (4 hilos, unas 470 mil lecturas por segundo) con 3,5 GB de memoria máxima
 (el tiempo varía un 10--40\,\% entre ejecuciones; se usa la última).
 Extrapolando de forma lineal:
 

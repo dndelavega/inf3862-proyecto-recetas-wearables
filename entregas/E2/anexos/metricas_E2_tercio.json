@@ -3,7 +3,7 @@
   "duckdb": "2.0.1",
   "python": "3.13.5",
   "maquina": "Darwin x86_64, 8 CPU",
-  "bronze_segundos_54_dias": 10.1,
+  "bronze_segundos_54_dias": 8.8,
   "idempotencia": [
     {
       "situacion": "antes",
@@ -31,8 +31,8 @@
       "diferencia": 178334
     }
   ],
-  "silver_backfill_segundos": 8.4,
-  "silver_completo_segundos": 9.06,
+  "silver_backfill_segundos": 9.7,
+  "silver_completo_segundos": 11.63,
   "reglas_mediciones": {
     "filas_bronze": 5569635,
     "m1_fitband_normalizadas": 518203,
@@ -86,11 +86,6 @@
       "filas": 0
     },
     {
-      "regla": "C2",
-      "descripcion": "comidas sin usuario, porciones <= 0 o id repetido",
-      "filas": 0
-    },
-    {
       "regla": "C3",
       "descripcion": "comidas antes de la primera vinculación",
       "filas": 270
@@ -99,6 +94,11 @@
       "regla": "C1",
       "descripcion": "comidas con RecipeId inexistente",
       "filas": 19
+    },
+    {
+      "regla": "C2",
+      "descripcion": "comidas sin usuario, porciones <= 0 o id repetido",
+      "filas": 0
     },
     {
       "regla": "S4",
@@ -170,19 +170,23 @@
     "recibidas_antes_del_corte": 4862911.0,
     "recibidas_despues_del_corte": 588567.0,
     "pct_excluidas_por_el_corte": 10.8,
-    "comidas_registradas_despues_del_corte": 0
+    "usuario_dias_comparados": 5147,
+    "usuario_dias_distintos": 0,
+    "comidas_con_fecha_hora_despues_del_corte": 0
   },
   "cobertura": {
     "umbral_horas": 12,
     "dias_bajo_umbral": 4,
     "dias_total": 5425,
     "al_corte_bajo_umbral": 470,
-    "al_corte_total": 5147
+    "al_corte_total": 5147,
+    "sin_lectura_al_corte": 278,
+    "pct_insuficiente_al_corte_sobre_final": 13.79
   },
   "a3": {
     "filas": 5328,
     "usuarios": 98,
-    "segundos": 0.05
+    "segundos": 0.04
   },
   "fuga": {
     "dias": 5147.0,
@@ -197,7 +201,7 @@
     "casos": [
       {
         "caso": "CSV, filtro fecha_local",
-        "mediana_ms": 1251.6,
+        "mediana_ms": 1387.4,
         "filas_escaneadas": 5451478,
         "archivos_leidos": 1,
         "row_groups": "0/0",
@@ -205,7 +209,7 @@
       },
       {
         "caso": "Parquet, filtro partición fecha_local",
-        "mediana_ms": 17.1,
+        "mediana_ms": 19.7,
         "filas_escaneadas": 652116,
         "archivos_leidos": 7,
         "row_groups": "7/7",
@@ -213,7 +217,7 @@
       },
       {
         "caso": "Parquet, sin filtro de partición (ts_medicion + zona horaria)",
-        "mediana_ms": 94.3,
+        "mediana_ms": 99.3,
         "filas_escaneadas": 743950,
         "archivos_leidos": 60,
         "row_groups": "9/60",
@@ -230,7 +234,7 @@
     },
     {
       "columna": "frecuencia_cardiaca",
-      "MB_comprimido": 4.31,
+      "MB_comprimido": 4.32,
       "MB_sin_comprimir": 6.02,
       "razon": 1.4
     },
@@ -262,19 +266,19 @@
       "columna": "hora_local",
       "MB_comprimido": 0.09,
       "MB_sin_comprimir": 0.4,
-      "razon": 4.4
+      "razon": 4.6
     },
     {
       "columna": "copias_recibidas",
       "MB_comprimido": 0.05,
       "MB_sin_comprimir": 0.34,
-      "razon": 6.8
+      "razon": 6.2
     },
     {
       "columna": "AuthorId",
       "MB_comprimido": 0.04,
       "MB_sin_comprimir": 0.06,
-      "razon": 1.5
+      "razon": 1.8
     },
     {
       "columna": "device_id",
@@ -286,19 +290,19 @@
       "columna": "zona_horaria",
       "MB_comprimido": 0.02,
       "MB_sin_comprimir": 0.02,
-      "razon": 1.0
+      "razon": 1.1
     },
     {
       "columna": "modelo",
       "MB_comprimido": 0.01,
       "MB_sin_comprimir": 0.01,
-      "razon": 1.0
+      "razon": 0.9
     },
     {
       "columna": "fc_fuera_de_rango",
       "MB_comprimido": 0.0,
       "MB_sin_comprimir": 0.68,
-      "razon": Infinity
+      "razon": 242.3
     }
   ],
   "escala": {
@@ -314,10 +318,10 @@
     "sesiones_por_usuario_dia": 0.292,
     "bytes_por_lectura_jsonl_gz": 7.43,
     "bytes_por_lectura_bronze": 3.23,
-    "bytes_por_lectura_silver": 3.54,
+    "bytes_por_lectura_silver": 3.53,
     "bytes_por_lectura_csv": 130.8,
-    "silver_filas_por_segundo": 614750,
-    "memoria_maxima_proceso_GB": 2.92
+    "silver_filas_por_segundo": 478902,
+    "memoria_maxima_proceso_GB": 2.34
   },
   "foodcom": {
     "usuarios_foodcom": 299892.0,
@@ -329,5 +333,5 @@
   "silver_particiones": 60,
   "bronze_mb": 18.0,
   "silver_mb": 19.3,
-  "gold_kb": 9932.1
+  "gold_kb": 9932.2
 }
