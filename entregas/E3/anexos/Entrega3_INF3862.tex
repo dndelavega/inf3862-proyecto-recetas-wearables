@@ -1,0 +1,617 @@
+\documentclass[11pt]{article}
+
+% ============================================================
+% INF3862 - ENTREGA 3
+% Datos para ML y arquitectura final
+% Compilador: pdfLaTeX (dos pasadas)
+% ============================================================
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noshorthands]{babel}
+\usepackage{lmodern}
+\usepackage{geometry}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{float}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{listings}
+\usetikzlibrary{arrows.meta, positioning, calc, fit, backgrounds}
+
+\geometry{left=1cm,right=1cm,top=1cm,bottom=1.6cm}
+
+\definecolor{azul}{HTML}{17365D}
+\definecolor{celeste}{HTML}{EAF1F8}
+\definecolor{verde}{HTML}{28765C}
+\definecolor{gris}{HTML}{555555}
+\definecolor{rojo}{HTML}{B22222}
+
+\hypersetup{colorlinks=true, linkcolor=black, urlcolor=black}
+
+\setlength{\parindent}{1.2em}
+\setlist[enumerate]{itemsep=1pt,topsep=2pt,leftmargin=*,label=\arabic*)}
+\setlist[itemize]{itemsep=1pt,topsep=2pt,leftmargin=*}
+
+\newcommand{\seccion}[1]{\vspace{-1.2ex}\section*{#1}\vspace{-0.6ex}}
+\newcommand{\sub}[1]{\vspace{-0.8ex}\subsection*{#1}\vspace{-0.5ex}}
+\newcommand{\codigo}[1]{\texttt{\small #1}}
+\newcommand{\pcnt}{\mathord{\char`\%}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+
+\lstdefinestyle{sqlstyle}{
+    basicstyle=\ttfamily\footnotesize,
+    keywordstyle=\color{azul}\bfseries,
+    commentstyle=\color{gris}\itshape,
+    breaklines=true, showstringspaces=false, frame=single,
+    rulecolor=\color{gray!35}, backgroundcolor=\color{gray!4},
+    columns=fullflexible, keepspaces=true,
+    morekeywords={OVER,PARTITION,ROWS,RANGE,PRECEDING,UNBOUNDED,WINDOW,WITH,QUALIFY}
+}
+\lstset{style=sqlstyle}
+
+\begin{document}
+
+\noindent
+\begin{minipage}[c]{3.3cm}
+  \includegraphics[height=3.95cm]{logo_uc.png}
+\end{minipage}%
+\begin{minipage}[c]{\dimexpr\textwidth-3.6cm\relax}
+  Pontificia Universidad Católica de Chile\\
+  Escuela de Ingeniería\\
+  Magíster en Inteligencia Artificial\\
+  INF3862 - Plataformas Big Data para Data Science\\
+  Cuarto Bimestre 2026
+\end{minipage}
+
+\vspace{0.3cm}
+\begin{center}
+\textbf{Entrega 3: Datos para ML y arquitectura final}\\[2pt]
+Predicción del nivel de actividad física diaria\\[2pt]
+{\small Diego De la Vega \quad | \quad 16 de diciembre de 2026}\\[2pt]
+{\small Repositorio: \url{https://github.com/dndelavega/inf3862-proyecto-recetas-wearables}}
+\end{center}
+
+\seccion{1. Antecedentes y evolución del proyecto}
+
+El objetivo definido en la E1 consiste en predecir la cantidad de pasos que dará cada usuario el día siguiente,
+utilizando la información recibida antes de las 00:00 de su zona horaria. A partir de esta predicción, la
+aplicación determina si corresponde enviar un recordatorio en la mañana con una receta o actividad sugerida.
+En la E1 se definieron los modelos de datos relacional (operacional) y en estrella (analítico), mientras que en
+la E2 se implementó un pipeline ELT con las capas bronze, silver y gold sobre DuckDB y Parquet, considerando
+reglas de calidad, cuarentena y umbrales para la publicación de los datos. En esta entrega se construye la
+tabla de modelamiento, se entrena un modelo base y se propone la arquitectura final, especificando las
+plataformas y su operación.
+
+Respecto de la E2, se realizaron cuatro modificaciones, las cuales se registran en \codigo{decisiones.md}:
+
+\begin{enumerate}
+  \item Regla C4 (sección 3.1): a partir de la observación realizada en la E2, se identificaron 110 comidas
+  registradas dos veces en \codigo{fact\_comida}, lo que sobreestimaba la energía preparada.
+  \item Cálculo de las variables históricas (sección 2.3): se considera la información disponible al momento de
+  predecir, dado que el corte de cada día subestimaba el nivel histórico del usuario en un 13\,\%.
+  \item Regla R3 (sección 2.3): el 28,1\,\% de las comidas referencia recetas publicadas después de su
+  preparación, por lo que no corresponde utilizar su energía para la predicción.
+  \item Versionado de tablas (sección 2.4): se propone utilizar Delta Lake en lugar del reemplazo de particiones
+  mediante renombre, dado que este último procedimiento no es atómico.
+\end{enumerate}
+
+\seccion{2. Construcción del dataset}
+
+\sub{2.1 Unidad de observación, objetivo y momento de la predicción}
+
+La unidad de observación es el usuario-día. Cada fila contiene información correspondiente al día local $d$ de
+un usuario y su objetivo corresponde a la cantidad de pasos del día $d+1$. Se utiliza esta granularidad dado
+que el recordatorio se envía una vez al día, durante la mañana. La variable objetivo,
+\codigo{pasos\_dia\_siguiente}, se obtiene sumando los pasos de todas las lecturas del día $d+1$ en la versión
+final de \codigo{fact\_actividad\_diaria}. Solo se consideran días objetivo con al menos 12 horas con alguna
+lectura, puesto que no disponer de mediciones no necesariamente implica que el usuario no haya caminado. Al
+aplicar este criterio a la versión final, se excluyen 22 de 16.330 usuario-días (0,13\,\%). Por otro lado, al
+momento del corte, el 16,4\,\% de los usuario-días de la versión final presenta menos de 12 horas con lecturas
+o no dispone de ninguna. La diferencia entre ambos porcentajes evidencia el efecto del atraso en la recepción de
+los datos y justifica que las variables y el objetivo se obtengan de tablas distintas.
+
+La predicción se realiza a las 00:00 del día $d+1$, considerando la zona horaria del usuario. Para construir las
+variables se filtran las mediciones mediante \codigo{ts\_recepcion} y no mediante su hora de medición. Por
+ejemplo, una lectura del día $d$ recibida con 30 horas de atraso no se encuentra disponible al momento de
+predecir. Además, se observa que el atraso difiere según el modelo de reloj: la mediana es de 1,3 h para el
+conjunto y de 7,5 h para FitBand 2. En este último, el 40,2\,\% de las lecturas llega después del corte local,
+mientras que para Pulso S el porcentaje corresponde al 8,0\,\%.
+
+\sub{2.2 Variables}
+\noindent\begin{tabularx}{\textwidth}{@{}L{4.35cm} L{4.4cm} X@{}}
+\toprule
+\textbf{Variable} & \textbf{Tabla de origen} & \textbf{Transformación} \\
+\midrule
+\codigo{pasos\_dia}                & \codigo{fact\_actividad\_al\_corte} & Pasos del día $d$ recibidos antes del corte \\
+\codigo{pasos\_ultimas\_3h}        & \codigo{silver/mediciones}          & Ventana corta: pasos entre las 21:00 y las 24:00 locales del día $d$ \\
+\codigo{promedio\_pasos\_7d}       & derivada de \codigo{pasos\_dia}     & Media móvil de 7 días calendario (\codigo{ROWS 6 PRECEDING}) \\
+\codigo{promedio\_pasos\_asentado} & \codigo{fact\_actividad\_diaria}    & Ventana expansiva sobre los días asentados ($\le d-5$), para estimar el nivel de actividad del usuario \\
+\codigo{cobertura\_h}              & \codigo{fact\_actividad\_al\_corte} & Horas distintas con lectura el día $d$ (0--24) \\
+\codigo{fc\_media\_dia}            & \codigo{fact\_actividad\_al\_corte} & Frecuencia cardíaca media del día $d$, ya filtrada por la regla M5 \\
+\codigo{sesiones\_7d}              & \codigo{fact\_actividad\_al\_corte} & Sesiones deportivas cerradas en los 7 días previos \\
+\codigo{energia\_preparada\_7d}    & \codigo{fact\_comida}               & kcal de las comidas registradas antes del corte en 7 días, excluyendo duplicados (C4) y recetas publicadas con posterioridad (R3) \\
+\codigo{comidas\_sin\_energia\_7d} & \codigo{fact\_comida}               & Comidas de esos 7 días cuya energía no se pudo determinar \\
+\codigo{dia\_semana\_objetivo}     & \codigo{dim\_fecha}                 & Día ISO de $d+1$, conocido al momento de la predicción \\
+\codigo{finde\_objetivo}           & \codigo{dim\_fecha}                 & Si $d+1$ cae sábado o domingo \\
+\bottomrule
+\end{tabularx}
+
+Se construyeron once variables, considerando que se solicitaban al menos cinco. Entre ellas se incluye una
+ventana de 3 horas, cuatro ventanas móviles de 7 días y una ventana expansiva. Se mantiene la decisión de la E1
+de utilizar un calendario continuo durante el período de vinculación de cada usuario, de modo que las ventanas
+de 7 días correspondan a días calendario y no a los últimos 7 días con información.
+
+Respecto del arranque en frío, se excluyen las filas correspondientes a usuarios sin historial asentado, lo que
+comprende al menos sus primeros 5 días. En producción, se propone utilizar la referencia trivial durante este
+período, recurriendo a la media global cuando no se dispone del historial del usuario.
+
+\sub{2.3 Fuga de información y separación temporal}
+
+Para evitar la fuga de información se identificaron cinco situaciones en que podrían utilizarse datos no
+disponibles al momento de predecir. Las primeras tres se consideraron en la E2 y las dos restantes fueron
+incorporadas en esta entrega:
+
+\begin{enumerate}
+  \item \emph{Lecturas atrasadas del día $d$.} El 13,2\,\% de los pasos de un día se recibe después del corte,
+  por lo que las variables se obtienen de \codigo{fact\_actividad\_al\_corte} y el objetivo de
+  \codigo{fact\_actividad\_diaria}. En cada ejecución se verifica que las 13.345.032 lecturas incorporadas en
+  las variables correspondan a las recibidas antes del corte, tanto a nivel global como para los 15.291 pares
+  usuario-fecha, sin obtener diferencias.
+  \item \emph{Comidas y sesiones registradas después del corte.} Se filtran mediante \codigo{registrado\_en} y
+  \codigo{fin}, respectivamente. Estas variables constituyen una aproximación a la hora de recepción, dado que
+  esta última no se encuentra disponible en los datos, limitación ya identificada en la E2.
+  \item \emph{Variables asociadas al futuro.} Las variables \codigo{dia\_semana\_objetivo} y
+  \codigo{finde\_objetivo} corresponden al día $d+1$, pero se conocen previamente. Las restantes variables no
+  utilizan información posterior al día $d$.
+  \item \emph{Recetas publicadas después de la preparación.} Si bien el catálogo de Food.com contiene recetas
+  publicadas hasta 2020, las comidas corresponden al período entre diciembre de 2007 y febrero de 2008. El
+  28,1\,\% (6.171 de 21.948 comidas) referencia recetas publicadas posteriormente, con una diferencia mediana de
+  1,5 años. Esta situación se debe a la generación sintética de los datos. Para no utilizar información futura,
+  la regla R3 asigna un valor nulo a la energía de estas comidas y las identifica mediante
+  \codigo{comidas\_sin\_energia\_7d}, distinguiendo la ausencia de información de un valor igual a cero.
+  \item \emph{Cálculo del nivel histórico del usuario.} Al predecir para el día $d+1$ se dispone de las lecturas
+  recibidas hasta las 00:00 de dicho día, independientemente de cuándo fueron medidas. Para el día $d$ esto
+  coincide con su corte, pero no necesariamente para un día anterior, por ejemplo $d-20$. Utilizar el corte de
+  cada día subestimaba en un 13\,\% el promedio histórico, afectando el desempeño del modelo.
+\end{enumerate}
+
+Para corregir el último punto se incorporó \codigo{promedio\_pasos\_asentado}, calculado con la versión final de
+los días $\le d-5$. El mayor atraso medido desde el cierre del día local corresponde a 104,1 horas (4,34 días).
+El notebook comprueba que no existan lecturas posteriores a los 5 días y detiene la ejecución si no se cumple
+esta condición, evitando utilizar información que aún no se encuentra disponible.
+
+\begin{lstlisting}[language=SQL]
+avg(pasos_final) OVER (PARTITION BY usuario_key ORDER BY fecha_key
+                       RANGE BETWEEN UNBOUNDED PRECEDING AND 5 PRECEDING)
+\end{lstlisting}
+
+La separación de los conjuntos se realiza temporalmente, dado que una partición aleatoria podría incorporar el
+día $d+1$ de un usuario en entrenamiento y el día $d$ en evaluación. Además, las ventanas de 7 días se
+superponen. Se ordenan las observaciones por fecha y se verifica que las tres particiones sean disjuntas, es
+decir, que ninguna fecha calendario pertenezca a más de una partición.
+
+Por otro lado, separar las particiones por fecha no es suficiente. La variable objetivo de las últimas
+observaciones de un conjunto puede seguir recibiendo lecturas atrasadas al inicio del siguiente. Considerando
+los 5 días de maduración de la etiqueta, y un atraso máximo observado desde el cierre de 104,1 horas, se
+establece un embargo de cinco días completos entre cada par de particiones. Este procedimiento corresponde al
+\emph{purging} de observaciones con etiquetas aún no disponibles. Se reservan los diez días antes de realizar la
+separación 70/15/15, de modo que las proporciones se apliquen sobre los días restantes y no se reduzca
+innecesariamente el conjunto de validación.
+
+El mismo criterio se utiliza para determinar la última fecha de observación. El extracto finaliza el 14-02-2008
+a las 13:53, por lo que las mediciones de los últimos días no disponen del período completo de recepción. Por
+ejemplo, para el 12-02 se habían considerado aproximadamente 37 horas posteriores al cierre, con una pérdida
+estimada del 1,25\,\% de los pasos. Utilizar estas etiquetas afectaría principalmente al conjunto de evaluación.
+Por ello, solo se conservan las fechas cuyo día objetivo cuenta con cinco días completos de recepción dentro del
+extracto, excluyéndose las cinco últimas fechas de observación.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lrrll r@{}}
+\toprule
+\textbf{Partición} & \textbf{Filas} & \textbf{Usuarios} & \textbf{Desde} & \textbf{Hasta} & \textbf{Pasos medios} \\
+\midrule
+Entrenamiento (70\,\%) & 6.144 & 290 & 21-12-2007 & 16-01-2008 & 8.380 \\
+Validación (15\,\%)    & 1.309 & 300 & 22-01-2008 & 26-01-2008 & 8.501 \\
+Evaluación (15\,\%)    & 1.795 & 300 & 01-02-2008 & 07-02-2008 & 8.474 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\sub{2.4 Versionado y reproducibilidad de los datos}
+
+Actualmente el dataset se puede reproducir a partir de los archivos de origen, dado que bronze conserva los
+lotes recibidos, las transformaciones se encuentran versionadas en SQL y las dependencias se especifican en
+\codigo{uv.lock}. Al ejecutar nuevamente el notebook con los mismos datos y parámetros se espera obtener la
+misma tabla. Además, se verifica que la carga incremental coincida con la reconstrucción completa.
+
+Sin embargo, para producción se identificaron dos limitaciones en la E2. En primer lugar, el reemplazo de
+particiones mediante renombre no es atómico y elimina la versión anterior. Si un lote atrasado modifica una
+partición del día $d$, no se dispone necesariamente de los datos utilizados en una ejecución anterior. En
+segundo lugar, un lote recibido antes del corte podría no haber sido cargado al momento de predecir. En ese
+caso, filtrar por \codigo{ts\_recepcion} reproduce el criterio de selección de lecturas, pero no necesariamente
+el estado de la tabla en dicho momento.
+
+Para abordar estas limitaciones se propone utilizar Delta Lake sobre el mismo almacenamiento de objetos, dado
+que permite versionar las escrituras, consultar una versión específica de una tabla (\codigo{versionAsOf}) y
+reemplazar particiones de manera atómica. Se almacenarán junto al modelo la versión Delta de las tablas silver,
+la fecha de corte y el commit del repositorio. Esto permite reconstruir el dataset de entrenamiento seis meses
+después, incluso si se reciben nuevos lotes, siempre que la política de retención conserve las versiones y
+archivos necesarios durante dicho período.
+
+Mientras no se implemente Delta Lake, el notebook genera un manifiesto
+(\codigo{anexos/manifiesto\_E3\_*.json}) que contiene el SHA-256 de cada archivo de entrada, del SQL utilizado y
+de la tabla resultante, además de los parámetros del corte, las variables, el commit y las versiones del
+entorno. De esta manera, se puede verificar si los datos de origen o las transformaciones se modificaron. El
+versionado de las tablas permitiría, adicionalmente, recuperar su estado anterior.
+
+El manifiesto también registra los archivos que presentan cambios pendientes al momento de la ejecución. Dado
+que la ejecución genera nuevas salidas antes de incorporarlas al repositorio, no es suficiente registrar si
+existen cambios sin confirmar. Se distinguen los archivos asociados a las salidas de la propia ejecución
+(notebook y anexos) de aquellos que requieren una revisión adicional para determinar si afectan la
+reproducibilidad de los resultados.
+
+\seccion{3. Implementación: tabla de modelamiento y modelo base}
+
+La implementación se realizó a partir del notebook de la E2, disponible en
+\codigo{entregas/E3/src/pipeline\_E3.ipynb}, incorporando las secciones 9 a 11 para reconstruir el lakehouse y
+generar la tabla de modelamiento. Para la población de 300 usuarios se obtuvieron 11.791 filas correspondientes
+a 49 fechas de observación (21-12-2007 a 07-02-2008), con un tiempo de construcción de 0,32 s en la capa gold.
+Posterior al arranque en frío se disponía de 54 fechas, de las cuales se excluyeron las últimas cinco por el
+criterio de maduración de la etiqueta. De las 49 fechas restantes, diez se destinaron al embargo, obteniéndose
+39 fechas y 9.248 filas para la separación temporal: 27 días para entrenamiento, 5 para validación y 7 para
+evaluación. Por defecto, el notebook se ejecuta sobre una muestra de un tercio de los usuarios (98), pudiendo
+utilizarse toda la población mediante \codigo{INF3862\_MUESTRA=todos}. Los resultados presentados corresponden a
+esta última ejecución, incluida en los anexos.
+
+\sub{3.1 Regla C4: comidas registradas dos veces}
+
+A partir de la observación realizada en la E2 se identificó que los registros no corresponden a duplicados
+exactos, dado que cada fila tiene un \codigo{comida\_id} distinto, correlativo en 108 de los 110 casos. Por lo
+tanto, no se eliminan mediante la clave única de C2 ni mediante \codigo{DISTINCT}. Se trata de una misma comida
+registrada dos veces por la aplicación. Para determinar el umbral se analizaron los tiempos entre registros
+asociados al mismo usuario, receta y porciones. En los 110 pares identificados se observa una diferencia de 1 a
+19 segundos (mediana de 11 s), mientras que la menor diferencia para una repetición posterior de la misma receta
+y porciones es de 155,8 horas. La separación entre ambos grupos permite utilizar cualquier umbral entre 20
+segundos y 6 días sin modificar los 110 pares identificados. Se fija un umbral de 5 minutos, se conserva el
+primer registro y el segundo se envía a cuarentena. Los registros rechazados y su motivo se almacenan en
+\codigo{silver/rechazos\_comidas.parquet}, manteniendo también la cuarentena para las sesiones y mediciones.
+
+A nivel agregado, las comidas duplicadas representan el 0,5\,\% de la energía preparada, razón por la que los
+controles globales de la E2 no identificaron el problema. Sin embargo, se concentran en 109 usuario-días
+(0,7\,\%), para los cuales la energía se sobreestima en una mediana del 65,8\,\%, alcanzando hasta un 100\,\%.
+En consecuencia, un control definido sobre el total de registros puede no detectar errores relevantes a nivel de
+usuario-día. Por este motivo, se incorporó un control específico para la regla C4, cuyo umbral corresponde al
+2\,\% de las comidas.
+
+\sub{3.2 Modelo base y referencias triviales}
+
+Dado que el foco de esta entrega corresponde a la preparación de los datos, se utilizó como modelo base una
+regresión lineal con regularización Ridge, resuelta mediante las ecuaciones normales en \codigo{numpy}. Se
+consideraron las once variables estandarizadas utilizando la media y desviación estándar del conjunto de
+entrenamiento, evitando incorporar información de las otras particiones. El único valor nulo de frecuencia
+cardíaca se imputó con la mediana del mismo conjunto. El parámetro de regularización se seleccionó a partir del
+conjunto de validación y el desempeño final se midió en el de evaluación. Para $\lambda = 0$ se obtuvo el menor
+MAE de validación, observándose diferencias pequeñas hasta $\lambda = 10$. Por lo tanto, la regularización no
+generó una mejora en el desempeño para los valores considerados y el modelo evaluado corresponde a una regresión
+lineal sin penalización. Se compara su desempeño con dos referencias triviales: la media global y la media por
+usuario calculadas sobre entrenamiento (utilizando la media global si no existe historial para el usuario).
+Además, se considera el porcentaje de acierto en la decisión de enviar el recordatorio, el cual se envía si la
+predicción es inferior a la meta de 8.000 pasos.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\textbf{Modelo} & \textbf{MAE} & \textbf{RMSE} & \textbf{Acierto decisión} & \textbf{vs.\ media usuario} \\
+\midrule
+Media global (trivial)      & 3.951,8 & 5.118,4 & 43,7\,\% & $-36{,}5\,\pcnt$ \\
+Media del usuario (trivial) & \textbf{2.895,6} & 4.016,8 & \textbf{73,8\,\%} & --- \\
+Regresión lineal            & 2.913,2 & \textbf{3.967,1} & 73,1\,\% & $-0{,}6\,\pcnt$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A partir de los resultados, se observa que la regresión lineal presenta un desempeño similar al de la media del
+usuario. Esta última obtiene un MAE inferior en un 0,6\,\% y un porcentaje de acierto en la decisión superior en
+0,7 puntos porcentuales, mientras que la regresión obtiene un menor RMSE (3.967 frente a 4.017). Por lo tanto,
+no se observa una mejora consistente en las métricas que justifique incorporar un modelo de mayor complejidad en
+esta etapa.
+
+Para analizar estos resultados se estudió la estructura temporal de los datos. Al descontar el nivel promedio de
+cada usuario, se obtiene una autocorrelación de $-0{,}006$ para el lag 1 y valores cercanos a cero para los lags
+2, 3 y 7. Asimismo, la cantidad promedio de pasos según el día de la semana varía entre 8.283 y 8.464
+(aproximadamente un 2\,\%) y el 46,6\,\% de la varianza total corresponde a diferencias entre usuarios. Esto
+sugiere que una parte relevante de la variabilidad se explica por el nivel de actividad de cada usuario y que
+las variables de días anteriores podrían aportar poca información para predecir las variaciones diarias. Si bien
+los resultados son consistentes con una serie conformada por el nivel del usuario y ruido independiente, no
+permiten demostrar dicha independencia. Cabe considerar, además, que la media minimiza el error cuadrático,
+mientras que para el MAE corresponde utilizar la mediana. Los coeficientes del modelo estandarizado son
+consistentes con esta interpretación: \codigo{promedio\_pasos\_asentado} presenta un coeficiente de 2.104 pasos
+por desviación estándar y \codigo{promedio\_pasos\_7d} de 990 pasos, mientras que las variables asociadas al día
+anterior presentan una menor contribución, como \codigo{pasos\_dia} (205) y \codigo{pasos\_ultimas\_3h} ($-64$).
+Lo anterior, junto con la elección de $\lambda = 0$, sugiere que aumentar la regularización no resolvería la
+principal limitación observada en esta evaluación.
+
+\begin{center}
+\includegraphics[width=0.80\textwidth]{modelo_todos.png}\\[-0.5ex]
+\begin{minipage}{0.95\textwidth}
+\footnotesize En el gráfico de la izquierda se observa que las predicciones se concentran en torno a distintos
+niveles de actividad, mientras que los pasos reales presentan una mayor dispersión. El modelo identifica
+diferencias entre usuarios, pero tiene dificultades para predecir las variaciones diarias.
+\end{minipage}
+\end{center}
+
+A partir de lo anterior se desprenden dos consideraciones. En primer lugar, los datos de los relojes son
+sintéticos, según se indica en el archivo \codigo{LEEME.md} del curso. Por lo tanto, los resultados no
+necesariamente representan el comportamiento de usuarios reales, para los cuales podrían existir efectos
+temporales. Se mantienen las variables diarias para estudiar este comportamiento con datos reales. En segundo
+lugar, mientras la serie presente estas características, es posible tomar la decisión respecto del recordatorio
+utilizando el nivel histórico del usuario, actualizado semanalmente. En la sección 4.4 se analiza la implicancia
+de este resultado sobre el procesamiento diario.
+
+\seccion{4. Arquitectura final}
+
+\sub{4.1 Diagrama por capas con plataformas concretas}
+
+\begin{center}
+\begin{tikzpicture}[
+    font=\scriptsize,
+    caja/.style={draw=azul!70, fill=celeste, rounded corners=2pt, align=center,
+                 inner sep=3pt, minimum height=8mm, text width=28mm},
+    gob/.style={draw=gris!55, fill=gray!8, rounded corners=2pt, align=center,
+                inner sep=3pt, minimum height=7mm, text width=31mm},
+    etq/.style={font=\scriptsize\bfseries, color=azul, align=center},
+    fl/.style={-{Stealth[length=4pt]}, azul!75, thick}
+]
+% ---------- fila superior: fuentes -> ingesta -> almacenamiento ----------
+\node[etq] (t1) at (2.3,1.35) {1. Fuentes};
+\node[caja] (f1) at (2.3,0.65) {Relojes\\ \codigo{jsonl.gz} horario};
+\node[caja] (f2) at (2.3,-0.4) {App y Food.com\\ \codigo{csv} / \codigo{parquet}};
+
+\node[etq] (t2) at (7.3,1.35) {2. Ingesta};
+\node[caja] (i1) at (7.3,0.65) {Kinesis Firehose\\ lotes horarios};
+\node[caja] (i2) at (7.3,-0.4) {Extracción diaria\\ y mensual};
+
+\node[etq] (t3) at (12.3,1.35) {3. Almacenamiento};
+\node[caja, text width=32mm] (a1) at (12.3,0.65) {S3 + \textbf{Delta Lake}\\ \mbox{bronze · silver · gold}};
+\node[caja] (a2) at (12.3,-0.4) {Catálogo\\ AWS Glue};
+
+% ---------- fila inferior: procesamiento -> DS/ML -> consumo (derecha a izquierda) ----------
+\node[etq] (t4) at (12.3,-1.75) {4. Procesamiento};
+\node[caja] (p1) at (12.3,-2.45) {DuckDB en\\ ECS Fargate};
+\node[caja] (p2) at (12.3,-3.5) {Airflow gestionado\\ (MWAA)};
+
+\node[etq] (t5) at (7.3,-1.75) {5. DS / ML};
+\node[caja] (m1) at (7.3,-2.45) {Entrenamiento\\ semanal (batch)};
+\node[caja] (m2) at (7.3,-3.5) {MLflow: modelo,\\ métricas, versiones};
+
+\node[etq] (t6) at (2.3,-1.75) {6. Consumo};
+\node[caja] (c1) at (2.3,-2.45) {PostgreSQL RDS\\ tabla de la app};
+\node[caja] (c2) at (2.3,-3.5) {Metabase\\ tablero interno};
+
+% ---------- flechas ----------
+\draw[fl] (f1) -- (i1);
+\draw[fl] (f2) -- (i2);
+\draw[fl] (i1) -- (a1);
+\draw[fl] (i2) -- (a1.west|-i2);
+\draw[fl] (a1) -- (a2);
+\draw[{Stealth[length=4pt]}-{Stealth[length=4pt]}, azul!75, thick]
+      (a1.east) -- ++(0.7,0) node[right=-1pt,font=\tiny,color=gris,align=left]{lee silver\\ escribe gold} ++(0,0) |- (p1.east);
+\draw[fl] (p2) -- (p1);                               % Airflow dispara el batch
+\draw[fl] (p1.west) -- (m1.east);
+\draw[fl] (m1) -- (m2);
+\draw[fl] (m1.west) -- (c1.east);
+\draw[fl] (c1) -- (c2);
+
+% ---------- banda de gobierno ----------
+\node[gob] (g1) at (1.9,-4.95) {Lake Formation\\ permisos por tabla};
+\node[gob] (g2) at (5.8,-4.95) {CloudWatch\\ frescura y fallas};
+\node[gob] (g3) at (9.7,-4.95) {Linaje: \codigo{\_lote},\\ versión Delta, commit};
+\node[gob] (g4) at (13.6,-4.95) {Cuarentena y\\ tabla de control};
+\node[etq] at (7.75,-5.75) {7. Operación y gobierno, transversal a todas las capas};
+\end{tikzpicture}
+
+\begin{minipage}{0.95\textwidth}
+\centering\scriptsize\itshape
+Diagrama elaborado con asistencia de Claude (Anthropic) a partir de la arquitectura definida en esta entrega.
+\end{minipage}
+\end{center}
+
+La arquitectura propuesta mantiene el flujo definido en la E2, considerando servicios específicos para cada
+etapa. Los relojes envían lotes horarios que Kinesis Firehose almacena en S3 en la capa bronze, sin realizar
+transformaciones. La información de la aplicación y del catálogo de Food.com se incorpora mediante extracciones
+diarias y mensuales, respectivamente. Airflow ejecuta el contenedor con DuckDB, el cual aplica las reglas de
+calidad y publica las tablas Delta en silver y gold. El entrenamiento semanal permite registrar el modelo, sus
+métricas y las versiones de los datos en MLflow. Los resultados se almacenan en PostgreSQL y se consultan desde
+la aplicación por clave de usuario, mientras que Metabase utiliza gold para el seguimiento interno. Se mantiene
+la decisión de la E1 de no consultar directamente el lakehouse desde la aplicación, utilizando para ello una
+tabla indexada.
+
+\sub{4.2 Alternativas comparadas}
+
+\noindent\begin{tabularx}{\textwidth}{@{}L{1.85cm} L{2.6cm} X L{3.5cm}@{}}
+\toprule
+\textbf{Capa} & \textbf{Alternativa} & \textbf{Ventajas y desventajas} & \textbf{Elegida y por qué} \\
+\midrule
+\multirow{2}{1.85cm}{Almacena\-miento}
+ & \textbf{S3 + Delta Lake} & Costo reducido (USD 0,023/GB/mes), formato abierto, versionado y escritura atómica. Compatible con DuckDB y Spark. Requiere compactación de archivos y \emph{vacuum}. &
+   \multirow{2}{3.5cm}{\raggedright\textbf{S3 + Delta Lake}: resuelve el versionado pendiente de la E2 sin depender de un motor específico} \\[2pt]
+ & Snowflake & Servicio gestionado con gobierno incluido. Cobra el cómputo por segundo de \emph{warehouse} activo. Mayor costo estimado y dependencia de su formato. & \\
+\midrule
+\multirow{2}{1.85cm}{Procesa\-miento}
+ & \textbf{DuckDB en un contenedor} & Se estima un batch diario de 10,2 min para 285 M de lecturas en un nodo. Sin costo fijo de clúster y mismo SQL del notebook. Limita los reprocesos masivos. &
+   \multirow{2}{3.5cm}{\raggedright\textbf{DuckDB}, con Spark reservado para reprocesos y para el escenario $\times$100 (decisión de la E2)} \\[2pt]
+ & Databricks / Spark & Escala horizontal, Delta nativo y MLflow integrado. Mayor costo fijo y complejidad para el volumen estimado. & \\
+\midrule
+\multirow{2}{1.85cm}{Orquesta\-ción}
+ & \textbf{Airflow gestionado (MWAA)} & El modelo de DAG ya diseñado en la E2, reintentos y \emph{backfill} por fecha, estándar del mercado. Mayor costo fijo estimado (USD $\sim$360/mes). &
+   \multirow{2}{3.5cm}{\raggedright\textbf{Airflow gestionado}, con Step Functions como alternativa para reducir el costo fijo} \\[2pt]
+ & Step Functions + EventBridge & Se paga por ejecución, casi sin costo fijo. El \emph{backfill} y la espera de lotes atrasados requieren implementación adicional. & \\
+\midrule
+\multirow{2}{1.85cm}{Consumo de la app}
+ & \textbf{PostgreSQL (RDS)} & Tabla indexada por usuario, latencia de milisegundos y soporte transaccional. Tecnología conocida por el equipo. Requiere sincronización con gold. &
+   \multirow{2}{3.5cm}{\raggedright\textbf{PostgreSQL}: se sirven miles de filas y no se necesita una base en memoria} \\[2pt]
+ & Redis & Menor latencia y costo por lectura. Requiere gestionar la persistencia y recuperación de la caché. & \\
+\bottomrule
+\end{tabularx}
+
+\sub{4.3 Estimación del costo mensual}
+
+Para estimar los costos se utilizaron los parámetros medidos en la ejecución de los 300 usuarios: 951,6 lecturas
+recibidas y 930,5 lecturas en silver por reloj-día, 3,38 B por lectura en cada capa y 467.794 filas procesadas
+por segundo en un nodo. Al extrapolar a los 299.892 usuarios distintos del catálogo de Food.com, suponiendo un
+reloj activo por usuario, se obtienen aproximadamente 285 M de lecturas diarias, 1,91 GB diarios entre bronze y
+silver, 696 GB después de un año y un tiempo estimado de 10,2 minutos para el batch diario. Se mantienen los
+supuestos de precios unitarios de la propuesta.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lrl@{}}
+\toprule
+\textbf{Componente} & \textbf{USD/mes} & \textbf{Qué lo determina} \\
+\midrule
+S3, 696 GB tras un año                       &  16 & Volumen acumulado (crece $\sim$USD 1,3 al mes) \\
+Cómputo del batch (Fargate, holgura $\times$4) &   1 & Cómputo estimado: 10,2 min/día \\
+Airflow gestionado (MWAA \emph{small})        & 360 & Costo fijo del servicio \\
+PostgreSQL RDS (\codigo{t4g.small}, multi-AZ) &  60 & Costo fijo del servicio \\
+MLflow y Metabase en un contenedor Fargate    &  35 & Costo fijo del servicio \\
+Tráfico y peticiones a S3                     &  15 & Número de archivos y lecturas \\
+\midrule
+\textbf{Total} & \textbf{$\sim$487} & \textbf{Cientos de dólares al mes} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+De acuerdo con la estimación, los servicios que requieren mantenerse activos representan USD 455 mensuales,
+aproximadamente un 93\,\% del costo total. Por su parte, almacenamiento y cómputo corresponden a unos USD 17
+mensuales, más USD 15 por tráfico y peticiones. Si se multiplica por diez la cantidad de usuarios y se supone
+que los costos variables crecen proporcionalmente mientras se mantiene la capacidad de los servicios fijos, el
+costo sería del orden de USD 775 mensuales, no diez veces el actual. Por lo tanto, una alternativa para reducir
+el costo consiste en reemplazar MWAA por Step Functions, evaluando el costo de las ejecuciones y el esfuerzo
+adicional de implementación.
+
+\sub{4.4 Componentes no considerados en esta etapa}
+
+\begin{enumerate}
+  \item \emph{Streaming} (Kafka, Flink). El recordatorio se determina una vez al día, por lo que el
+  procesamiento en tiempo real no modificaría la decisión. Se justificaría para recordatorios intradía.
+  \item \emph{Clúster Spark permanente.} El tiempo estimado del batch diario es de aproximadamente 10 minutos en
+  un nodo. Se reserva Spark para reprocesos históricos y para el escenario $\times$100 definido en la E2.
+  \item \emph{Feature store.} Con once variables, un consumidor y entrenamiento semanal, basta una tabla Delta en
+  gold. Un feature store se justificaría para compartir variables entre modelos o acceder a ellas en línea.
+  \item \emph{Reentrenamiento automático.} Dado que la regresión lineal no supera a la media del usuario en el
+  MAE de evaluación, se propone postergar el reentrenamiento automático hasta que un modelo aporte una mejora
+  respecto de la referencia trivial.
+  \item \emph{Procesamiento diario.} Según los resultados, la decisión del recordatorio podría realizarse
+  utilizando el nivel histórico del usuario actualizado semanalmente. Se mantiene el batch diario para el tablero
+  de operación y hasta verificar este resultado con datos reales, dado que los datos analizados son sintéticos.
+\end{enumerate}
+
+\seccion{5. Operación y gobierno}
+
+\textbf{Actualización.} Se mantienen los tres ciclos definidos en la E2: ingesta horaria a bronze, procesamiento
+diario a las 08:15 UTC y actualización mensual del catálogo. Para la fecha local $d$, el batch espera los lotes
+recibidos hasta las 08:00 UTC del día $d+1$, con un plazo de una hora. Los cambios se reflejan en el tablero y en
+la tabla de la aplicación en el siguiente ciclo del DAG. El corte se determina mediante
+\codigo{ts\_recepcion} $<$ 00:00 local y no a partir del horario de ejecución, por lo que un atraso del DAG no
+modifica el criterio de selección de registros. Cada lote atrasado requiere reprocesar únicamente las fechas
+locales afectadas (entre 3 y 5 particiones por día).
+
+\textbf{Recuperación e idempotencia.} Se registra cada lote en una tabla de control y se reemplaza la partición
+completa al publicar, permitiendo reejecutar un lote sin generar duplicados. Al incorporar Delta Lake se propone
+realizar el reemplazo mediante una transacción atómica, evitando la indisponibilidad temporal de la partición
+identificada en la E2. En caso de falla, la versión anterior se conserva y el proceso puede ejecutarse
+nuevamente. El notebook verifica la recuperación del pipeline actual simulando una falla durante el renombre de
+particiones. Además, la deduplicación mediante (\codigo{device\_id}, \codigo{ts\_medicion}) evita contabilizar
+nuevamente los pasos cuando se reenvía una lectura, mientras que la regla C4 cumple un propósito equivalente
+para el registro de comidas.
+
+\textbf{Trazabilidad.} Para cada predicción se propone almacenar la versión Delta de las tablas silver, la fecha
+de corte, el identificador de la ejecución de MLflow en que se entrenó el modelo, el commit del repositorio y el
+SHA-256 de la tabla de modelamiento. Con esta información y las versiones retenidas se puede reconstruir el
+dataset asociado a la predicción, incluso si llegan lotes que modifican las mismas particiones. Además, la
+columna \codigo{\_lote} de bronze permite identificar el archivo de origen de cada registro.
+
+\textbf{Monitoreo y reentrenamiento.} Se propone considerar los siguientes aspectos: (i) frescura de los datos
+mediante la hora del último lote recibido por cada reloj, lo que permite identificar dispositivos que dejan de
+enviar mediciones; (ii) el cumplimiento de los siete controles de calidad establecidos antes de publicar gold,
+incluyendo C4; (iii) cambios en la distribución de las variables respecto del conjunto de entrenamiento,
+particularmente la cobertura en horas y la proporción de lecturas recibidas después del corte; y (iv) el error
+en producción. Para este último indicador se requiere esperar cinco días a partir del cierre del día predicho,
+dado que antes de dicho plazo podrían recibirse nuevas mediciones. Por este motivo, el MAE se registra según la
+fecha de la predicción y no según la fecha en que se calcula, considerando únicamente etiquetas maduras para
+comparar semanas completas. Se propone evaluar semanalmente el desempeño y activar un reentrenamiento cuando el
+MAE semanal supere en un 15\,\% al de evaluación, una vez que se disponga de un modelo que mejore la referencia
+trivial. Considerando el resultado de la sección 3.2, mientras no se observe dicha mejora, se utilizará la media
+del usuario para la decisión de la aplicación.
+
+\textbf{Accesos.} Se consideran sensibles tanto los datos de salud (frecuencia cardíaca y pasos, a partir de los
+cuales se pueden inferir rutinas y domicilio) como los datos de identidad. Se proponen tres niveles de acceso
+mediante Lake Formation: el servicio de la aplicación solo consulta la tabla
+\codigo{resumen\_actividad\_usuario} por clave de usuario; el equipo de datos consulta silver y gold sin la
+información de identidad, solicitando autorización para acceder a ella cuando se requiera depurar; y el acceso a
+bronze se restringe al pipeline, salvo en casos de auditoría. Los tableros se construyen utilizando datos
+agregados y los permisos de la cuarentena son los mismos que los de la capa de origen.
+
+\sub{5.1 Componente GenAI (opcional)}
+
+Para complementar el recordatorio se propone incorporar una breve explicación respecto de la receta sugerida.
+Para ello, se utilizaría una búsqueda semántica sobre las 1.401.982 reseñas de Food.com, almacenando los vectores
+asociados a sus textos por receta mediante \codigo{pgvector} en PostgreSQL. Al generar el mensaje se recuperarían
+entre 3 y 5 reseñas pertinentes, considerando la receta sugerida, el tiempo disponible y el nivel de actividad
+del usuario. La respuesta se construiría a partir de las reseñas recuperadas y los atributos del catálogo, sin
+incorporar datos de salud de otros usuarios. Los datos del destinatario se utilizan para realizar la consulta,
+pero no se almacenan en el índice.
+
+Para evaluar el componente se considerarían dos aspectos. En primer lugar, se revisarían manualmente 100
+mensajes, verificando que las afirmaciones sean consistentes con las reseñas recuperadas y que correspondan a la
+receta seleccionada (precisión en las primeras cinco recuperaciones). Se descartarían las respuestas que
+contengan afirmaciones nutricionales no sustentadas. En segundo lugar, se realizaría una prueba A/B respecto del
+mensaje actual, utilizando como indicadores el porcentaje de usuarios que abre la receta y el porcentaje que
+alcanza la meta diaria de pasos.
+
+\seccion{6. Registro de decisiones}
+
+El archivo \codigo{decisiones.md} contiene 41 decisiones, indicando su fecha, las alternativas consideradas, la
+justificación y la entrega a la cual corresponden. En particular, para esta entrega se registran nueve:
+
+\begin{enumerate}
+  \item Incorporación de la regla C4 para comidas duplicadas, considerando la separación observada entre 19
+  segundos y 155,8 horas para determinar su umbral.
+  \item Incorporación de la regla R3, excluyendo la energía de las recetas publicadas después de la preparación
+  de una comida.
+  \item Cálculo de las variables históricas según la información disponible al momento de predecir, corrigiendo
+  la subestimación del 13\,\% en el promedio histórico.
+  \item Definición de un embargo de cinco días entre las particiones para evitar utilizar etiquetas que aún no se
+  encontraban completas.
+  \item Incorporación de Delta Lake en la arquitectura final, para versionar los datos y permitir escrituras
+  atómicas, resolviendo la limitación identificada en la E2.
+  \item Generación de un manifiesto de reproducibilidad para identificar los datos, parámetros y transformaciones
+  utilizados en cada ejecución.
+  \item Exclusión de las filas sin historial asentado y utilización de la referencia trivial para el arranque en
+  frío de nuevos usuarios.
+  \item Exclusión de los días objetivo que no disponen de un período completo de maduración de la etiqueta dentro
+  del extracto.
+  \item Persistencia de la cuarentena de comidas y sesiones, permitiendo consultar las filas rechazadas y su
+  motivo.
+\end{enumerate}
+
+Considerando las tres entregas, uno de los aspectos más relevantes fue determinar el momento en que la
+información se encuentra disponible para su utilización. En la E1 se definió el criterio de corte; en la E2 se
+identificó el desplazamiento de tres horas asociado a la zona horaria; y en la E3 se determinó que la
+construcción de las variables históricas debe considerar el momento en que se realiza la predicción y no
+únicamente el corte correspondiente a cada día. Por lo tanto, además de seleccionar las plataformas en función
+del volumen de datos, resulta necesario asegurar que la información utilizada sea consistente con las
+condiciones en que se utilizará el modelo en producción.
+
+\end{document}
