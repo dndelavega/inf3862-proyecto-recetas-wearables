@@ -25,10 +25,11 @@ Si los datos ya están en otra carpeta, basta un enlace simbólico
 (`ln -s /ruta/a/datos_proyecto_INF3862 datos/datos_proyecto_INF3862`) o la variable de entorno
 `INF3862_DATOS=/ruta/a/datos_proyecto_INF3862` al ejecutar el notebook.
 
-## Muestra para la E2
+## Muestra para la E2 y la E3
 
-El notebook [`entregas/E2/src/pipeline_E2.ipynb`](../entregas/E2/src/pipeline_E2.ipynb) selecciona la
-muestra por sí mismo; no hay que preparar archivos aparte.
+Los notebooks [`entregas/E2/src/pipeline_E2.ipynb`](../entregas/E2/src/pipeline_E2.ipynb) y
+[`entregas/E3/src/pipeline_E3.ipynb`](../entregas/E3/src/pipeline_E3.ipynb) seleccionan la muestra por sí
+mismos, con el mismo criterio; no hay que preparar archivos aparte.
 
 - **Criterio:** usuarios con `md5(AuthorId) mod 3 = 0`, con **todos** sus relojes y los **61 días**
   completos. Resultan 98 usuarios y 103 relojes (de 300 y 315). Se muestrea por usuario y no por semanas
