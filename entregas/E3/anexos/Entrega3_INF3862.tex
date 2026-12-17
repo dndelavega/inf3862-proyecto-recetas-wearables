@@ -469,7 +469,8 @@ tabla indexada.
 
 Para estimar los costos se utilizaron los parámetros medidos en la ejecución de los 300 usuarios: 951,6 lecturas
 recibidas y 930,5 lecturas en silver por reloj-día, 3,38 B por lectura en cada capa y 467.794 filas procesadas
-por segundo en un nodo. Al extrapolar a los 299.892 usuarios distintos del catálogo de Food.com, suponiendo un
+por segundo en un nodo. Al extrapolar a los 299.892 usuarios distintos del catálogo de Food.com (la unión de los 271.907 autores
+de reseñas y los 57.178 autores de recetas), suponiendo un
 reloj activo por usuario, se obtienen aproximadamente 285 M de lecturas diarias, 1,91 GB diarios entre bronze y
 silver, 696 GB después de un año y un tiempo estimado de 10,2 minutos para el batch diario. Se mantienen los
 supuestos de precios unitarios de la propuesta.
